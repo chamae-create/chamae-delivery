@@ -23,12 +23,18 @@ import '../data/customer_onboarding.dart';
 import 'legal_document_screen.dart';
 import 'customer_onboarding_screen.dart';
 
+import '../widgets/product_image.dart';
+
 class CustomerProfileScreen extends StatefulWidget {
   final DeliveryAddress? address;
   final Future<void> Function() selectAddress;
   final CustomerAuth? auth;
   final CustomerOnboardingRepository? onboarding;
   final CustomerAccountRepository? account;
+  final Set<String>? favoriteIds;
+  final List<Product>? catalogProducts;
+  final void Function(Product)? onAddToCart;
+  final void Function(Product)? onToggleFavorite;
   const CustomerProfileScreen({
     super.key,
     this.address,
@@ -36,6 +42,10 @@ class CustomerProfileScreen extends StatefulWidget {
     this.auth,
     this.onboarding,
     this.account,
+    this.favoriteIds,
+    this.catalogProducts,
+    this.onAddToCart,
+    this.onToggleFavorite,
   });
   @override
   State<CustomerProfileScreen> createState() => _CustomerProfileScreenState();
@@ -127,6 +137,143 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
         ),
       );
 
+  void _openFavorites(BuildContext context) {
+    final ids = Set<String>.from(widget.favoriteIds ?? const <String>{});
+    final all = widget.catalogProducts ?? const <Product>[];
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          final items = all.where((p) => ids.contains(p.id)).toList();
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.favorite_rounded,
+                        color: AppColors.darkGold,
+                      ),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: LocalizedText(
+                          'Meus favoritos',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.pop(sheetContext),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (items.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 24),
+                      child: LocalizedText(
+                        'Você ainda não curtiu nenhum produto. Toque no coração nos produtos da vitrine para salvá-los aqui.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: AppColors.textSecondary),
+                      ),
+                    )
+                  else
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.6,
+                      ),
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: items.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        itemBuilder: (_, index) {
+                          final product = items[index];
+                          return ListTile(
+                            contentPadding:
+                                const EdgeInsets.symmetric(vertical: 4),
+                            leading: ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: SizedBox(
+                                width: 48,
+                                height: 48,
+                                child: ProductImage(url: product.imageUrl),
+                              ),
+                            ),
+                            title: Text(
+                              product.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                            subtitle: Text(
+                              'R\$ ${product.price.toStringAsFixed(2).replaceAll('.', ',')}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.darkGold,
+                              ),
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (widget.onToggleFavorite != null)
+                                  IconButton(
+                                    tooltip: 'Remover dos favoritos',
+                                    icon: const Icon(
+                                      Icons.favorite_rounded,
+                                      color: Colors.redAccent,
+                                    ),
+                                    onPressed: () {
+                                      widget.onToggleFavorite!(product);
+                                      setSheetState(() => ids.remove(product.id));
+                                    },
+                                  ),
+                                if (widget.onAddToCart != null)
+                                  IconButton.filled(
+                                    tooltip: 'Adicionar ao carrinho',
+                                    style: IconButton.styleFrom(
+                                      backgroundColor: AppTheme.primaryYellow,
+                                      foregroundColor: Colors.black,
+                                    ),
+                                    icon: const Icon(Icons.add),
+                                    onPressed: () {
+                                      widget.onAddToCart!(product);
+                                      ScaffoldMessenger.of(sheetContext)
+                                          .showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            '${product.name} adicionado ao carrinho.',
+                                          ),
+                                          duration: const Duration(seconds: 2),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _identify(CustomerOnboardingState state) async {
     await Navigator.push<void>(
       context,
@@ -177,6 +324,14 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                   onTap: snapshot.data != null && _auth is FirebaseCustomerAuth
                       ? () => _identify(snapshot.data!)
                       : null,
+                ),
+                ProfileActionTile(
+                  title: 'Meus favoritos',
+                  subtitle: (widget.favoriteIds?.isNotEmpty ?? false)
+                      ? '${widget.favoriteIds!.length} item(ns) curtido(s)'
+                      : 'Nenhum item curtido',
+                  icon: Icons.favorite_outline_rounded,
+                  onTap: () => _openFavorites(context),
                 ),
                 ProfileActionTile(
                   title: 'Termos de Uso',
