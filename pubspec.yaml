@@ -2,7 +2,7 @@ name: chamae_delivery
 description: "Chamaê Delivery - Bebidas e Conveniência na Fronteira Brasil/Paraguai"
 publish_to: 'none'
 
-version: 1.0.0+6
+version: 1.0.4+10
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -27,12 +27,21 @@ dependencies:
   cloud_functions: ^6.5.0
   firebase_auth: ^6.7.0
   firebase_messaging: ^16.0.0
+  firebase_storage: ^13.6.0
   google_sign_in: ^7.2.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^3.0.0
+  flutter_launcher_icons: ^0.14.3
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/images/ic_launcher_full.png"
+  adaptive_icon_background: "#FED003"
+  adaptive_icon_foreground: "assets/images/ic_launcher_foreground.png"
 
 flutter:
   generate: true

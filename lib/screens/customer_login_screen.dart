@@ -53,10 +53,9 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
         setState(() => _busy = null);
         if (change == true) await _login(provider, existing: true);
       }
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
-        setState(() => _error =
-            'Não foi possível entrar agora. Confira a conexão e tente novamente.');
+        setState(() => _error = 'Falha na autenticação (${e.runtimeType}: $e)');
       }
     } finally {
       if (mounted) setState(() => _busy = null);
@@ -69,100 +68,322 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
         ? [CustomerProvider.apple, CustomerProvider.google]
         : [CustomerProvider.google, CustomerProvider.apple];
     return Scaffold(
-        body: SafeArea(
-            child:
-                ListView(padding: const EdgeInsets.all(AppSpace.lg), children: [
-      const LanguagePicker(),
-      const SizedBox(height: 24),
-      Container(
-          padding: const EdgeInsets.all(AppSpace.xl),
-          decoration: BoxDecoration(
-              color: AppColors.deepBlack,
-              borderRadius: BorderRadius.circular(AppRadius.lg)),
-          child: Image.asset('assets/images/logo.png',
-              height: 148,
-              fit: BoxFit.contain,
-              semanticLabel: 'Chamaê Delivery. Bebidas e conveniência.')),
-      const SizedBox(height: 32),
-      LocalizedText('Bem-vindo ao Chamaê',
-          style: Theme.of(context)
-              .textTheme
-              .headlineMedium
-              ?.copyWith(fontWeight: FontWeight.w800)),
-      const SizedBox(height: 12),
-      const LocalizedText(
-          'Bebidas e conveniência, do seu jeito. Entre para encontrar seus endereços e acompanhar seus pedidos.'),
-      const SizedBox(height: 32),
-      for (final provider in providers)
-        Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: OutlinedButton.icon(
-                onPressed: _busy == null &&
-                        CustomerSignInConfiguration.enabled(provider.name)
-                    ? () => _login(provider)
-                    : null,
-                icon: _busy == provider
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2))
-                    : Icon(
-                        provider == CustomerProvider.apple
-                            ? Icons.apple
-                            : Icons.g_mobiledata,
-                        size: 28),
-                label: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    child: LocalizedText(provider == CustomerProvider.apple
-                        ? 'Continuar com Apple'
-                        : 'Continuar com Google')))),
-      TextButton(
-          onPressed: _busy == null
-              ? () async {
-                  final provider = await Navigator.push<CustomerProvider>(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) =>
-                              const CustomerAccessRecoveryScreen()));
-                  if (provider != null && mounted) await _login(provider);
-                }
-              : null,
-          child: const LocalizedText('Esqueceu a senha ou perdeu o acesso?')),
-      if (_error != null)
-        Semantics(
-            liveRegion: true,
-            child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                child: LocalizedText(_error!,
-                    style: const TextStyle(color: AppColors.error)))),
-      const SizedBox(height: 12),
-      if (CustomerProvider.values
-          .every((p) => !CustomerSignInConfiguration.enabled(p.name)))
-        const LocalizedText(
-            'O acesso aguarda a configuração dos provedores neste ambiente.',
-            textAlign: TextAlign.center),
-      const LocalizedText('Entrada por telefone em preparação.',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: AppColors.textSecondary)),
-      const SizedBox(height: 32),
-      const LocalizedText(
-          'Seus dados ficam vinculados à sua conta. Você poderá conferir os documentos e as informações de privacidade antes de continuar.',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: AppColors.textSecondary)),
-      const SizedBox(height: 32),
-      for (final privacy in [false, true])
-        TextButton(
-            onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                    builder: (_) => CustomerPublicDocumentScreen(
-                        privacy: privacy,
-                        loadPolicy: widget.loadPublicPolicy))),
-            child: LocalizedText(
-                privacy ? 'Política de Privacidade' : 'Termos de Uso')),
-      const LocalizedText('Loumak',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
-    ])));
+      backgroundColor: Colors.white,
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFFFFFFFF), Color(0xFFF8F9FA)],
+          ),
+        ),
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpace.lg,
+                vertical: AppSpace.md,
+              ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: constraints.maxHeight - (AppSpace.md * 2),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF3F4F6),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: const Color(0xFFE5E7EB),
+                              ),
+                            ),
+                            child: Theme(
+                              data: Theme.of(context).copyWith(
+                                colorScheme: const ColorScheme.light(
+                                  primary: Color(0xFF111827),
+                                  onSurface: Color(0xFF111827),
+                                ),
+                              ),
+                              child: const LanguagePicker(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        Center(
+                          child: Container(
+                            width: 240,
+                            height: 190,
+                            decoration: const BoxDecoration(
+                              gradient: RadialGradient(
+                                colors: [
+                                  Color(0x14FED003),
+                                  Color(0x00FED003),
+                                ],
+                                radius: 0.65,
+                              ),
+                            ),
+                            child: Center(
+                              child: Image.asset(
+                                'assets/images/home/logo_transparent.png',
+                                height: 156,
+                                fit: BoxFit.contain,
+                                semanticLabel:
+                                    'Chamaê Delivery. Bebidas e conveniência.',
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        LocalizedText(
+                          'Bem-vindo ao Chamaê',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context)
+                              .textTheme
+                              .headlineMedium
+                              ?.copyWith(
+                                color: const Color(0xFF0F172A),
+                                fontWeight: FontWeight.w800,
+                              ),
+                        ),
+                        const SizedBox(height: 10),
+                        const LocalizedText(
+                          'Bebidas e conveniência, do seu jeito. Entre para encontrar seus endereços e acompanhar seus pedidos.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Color(0xFF4B5563),
+                            height: 1.4,
+                          ),
+                        ),
+                        const SizedBox(height: 28),
+                        for (final provider in providers)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: provider == CustomerProvider.google
+                                ? OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      backgroundColor: Colors.white,
+                                      foregroundColor: const Color(0xFF111827),
+                                      side: const BorderSide(
+                                        color: Color(0xFFD1D5DB),
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                    ),
+                                    onPressed: _busy == null &&
+                                            CustomerSignInConfiguration.enabled(
+                                                provider.name)
+                                        ? () => _login(provider)
+                                        : null,
+                                    icon: _busy == provider
+                                        ? const SizedBox(
+                                            width: 20,
+                                            height: 20,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Color(0xFF111827),
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.g_mobiledata,
+                                            size: 28,
+                                            color: Color(0xFF111827),
+                                          ),
+                                    label: const Padding(
+                                      padding:
+                                          EdgeInsets.symmetric(vertical: 14),
+                                      child: LocalizedText(
+                                        'Continuar com Google',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF111827),
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                : ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF111827),
+                                      foregroundColor: Colors.white,
+                                      disabledBackgroundColor:
+                                          const Color(0xFF111827)
+                                              .withValues(alpha: 0.4),
+                                      elevation: 0,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                    ),
+                                    onPressed: _busy == null &&
+                                            CustomerSignInConfiguration.enabled(
+                                                provider.name)
+                                        ? () => _login(provider)
+                                        : null,
+                                    icon: _busy == provider
+                                        ? const SizedBox(
+                                            width: 20,
+                                            height: 20,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Colors.white,
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.apple,
+                                            size: 24,
+                                            color: Colors.white,
+                                          ),
+                                    label: const Padding(
+                                      padding:
+                                          EdgeInsets.symmetric(vertical: 14),
+                                      child: LocalizedText(
+                                        'Continuar com Apple',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                          ),
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            foregroundColor: const Color(0xFF111827),
+                          ),
+                          onPressed: _busy == null
+                              ? () async {
+                                  final provider =
+                                      await Navigator.push<CustomerProvider>(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          const CustomerAccessRecoveryScreen(),
+                                    ),
+                                  );
+                                  if (provider != null && mounted) {
+                                    await _login(provider);
+                                  }
+                                }
+                              : null,
+                          child: const LocalizedText(
+                            'Esqueceu a senha ou perdeu o acesso?',
+                          ),
+                        ),
+                        if (_error != null)
+                          Semantics(
+                            liveRegion: true,
+                            child: Container(
+                              margin: const EdgeInsets.symmetric(vertical: 10),
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEF2F2),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: const Color(0xFFFCA5A5),
+                                ),
+                              ),
+                              child: LocalizedText(
+                                _error!,
+                                style: const TextStyle(
+                                  color: Color(0xFFB91C1C),
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (CustomerProvider.values.every(
+                            (p) => !CustomerSignInConfiguration.enabled(p.name)))
+                          const Padding(
+                            padding: EdgeInsets.only(top: 8),
+                            child: LocalizedText(
+                              'O acesso aguarda a configuração dos provedores neste ambiente.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Color(0xFF4B5563)),
+                            ),
+                          ),
+                        const Padding(
+                          padding: EdgeInsets.only(top: 6),
+                          child: LocalizedText(
+                            'Entrada por telefone em preparação.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Color(0xFF6B7280),
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 20),
+                      child: Column(
+                        children: [
+                          const LocalizedText(
+                            'Seus dados ficam vinculados à sua conta. Você poderá conferir os documentos e as informações de privacidade antes de continuar.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Color(0xFF6B7280),
+                              fontSize: 12,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            spacing: 12,
+                            children: [
+                              for (final privacy in [false, true])
+                                TextButton(
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: const Color(0xFF374151),
+                                  ),
+                                  onPressed: () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          CustomerPublicDocumentScreen(
+                                        privacy: privacy,
+                                        loadPolicy: widget.loadPublicPolicy,
+                                      ),
+                                    ),
+                                  ),
+                                  child: LocalizedText(
+                                    privacy
+                                        ? 'Política de Privacidade'
+                                        : 'Termos de Uso',
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          const LocalizedText(
+                            'Loumak',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Color(0xFF9CA3AF),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

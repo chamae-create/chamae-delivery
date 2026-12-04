@@ -31,7 +31,9 @@ List<Product> visibleCatalogProducts(
             'category': p.category,
             'commercialBlocked': p.commercialBlocked
           }) &&
-          (category == 'Todos' || p.category == category) &&
+          (category == 'Todos' ||
+              p.category.trim().toLowerCase() ==
+                  category.trim().toLowerCase()) &&
           (!onlyOffers || p.isOffer) &&
           (!onlyCombos || p.isCombo) &&
           (search.isEmpty || p.name.toLowerCase().contains(search)))

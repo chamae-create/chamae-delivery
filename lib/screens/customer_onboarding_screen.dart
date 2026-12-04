@@ -80,12 +80,23 @@ class _CustomerOnboardingScreenState extends State<CustomerOnboardingScreen> {
       if (mounted) widget.onComplete();
     } catch (error) {
       if (mounted) {
-        setState(() => _error = error is FirebaseFunctionsException &&
-                error.code == 'permission-denied'
-            ? (Localizations.localeOf(context).languageCode == 'es'
-                ? 'Esta cuenta no tiene permiso para el registro de Cliente. Salga e ingrese con una cuenta exclusiva de Cliente. Si el problema persiste, contacte al soporte.'
-                : 'Esta conta não tem permissão para o cadastro de Cliente. Saia e entre com uma conta exclusiva de Cliente. Se o bloqueio persistir, contate o suporte.')
-            : 'Não foi possível registrar o aceite. Confira a conexão e tente novamente. Se os documentos mudaram, atualize esta etapa.');
+        String message;
+        if (error is FirebaseFunctionsException) {
+          if (error.code == 'permission-denied') {
+            message = Localizations.localeOf(context).languageCode == 'es'
+                ? 'Esta cuenta no tiene permiso para el registro de Cliente. Salga e ingrese con una cuenta exclusiva de Cliente. Si el problema persiste, contacte al soporte (${error.code}).'
+                : 'Esta conta não tem permissão para o cadastro de Cliente. Saia e entre com uma conta exclusiva de Cliente. Se o bloqueio persistir, contate o suporte (${error.code}).';
+          } else {
+            final detail = (error.message ?? '').trim();
+            message = detail.isEmpty
+                ? 'Não foi possível registrar o aceite (${error.code}).'
+                : 'Não foi possível registrar o aceite (${error.code}: $detail).';
+          }
+        } else {
+          message =
+              'Não foi possível registrar o aceite (${error.runtimeType}: $error).';
+        }
+        setState(() => _error = message);
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -141,7 +152,7 @@ class _CustomerOnboardingScreenState extends State<CustomerOnboardingScreen> {
           required VoidCallback open}) =>
       AnimatedContainer(
           duration: const Duration(milliseconds: 160),
-          margin: const EdgeInsets.only(top: 8),
+          margin: const EdgeInsets.only(top: 10),
           decoration: BoxDecoration(
               color: value ? const Color(0xFFFFFAEA) : Colors.white,
               borderRadius: BorderRadius.circular(20),
@@ -161,7 +172,7 @@ class _CustomerOnboardingScreenState extends State<CustomerOnboardingScreen> {
                   value: value,
                   onChanged: _busy ? null : changed,
                   contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   controlAffinity: ListTileControlAffinity.trailing,
                   activeColor: _ink,
                   checkColor: _gold,
@@ -169,8 +180,8 @@ class _CustomerOnboardingScreenState extends State<CustomerOnboardingScreen> {
                       borderRadius: BorderRadius.circular(5)),
                   side: const BorderSide(color: Color(0xFF645F56), width: 1.5),
                   secondary: Container(
-                      width: 36,
-                      height: 40,
+                      width: 42,
+                      height: 42,
                       decoration: BoxDecoration(
                           gradient: const LinearGradient(
                               colors: [Color(0xFFFFF0B4), Color(0xFFFFD75C)]),
@@ -237,7 +248,7 @@ class _CustomerOnboardingScreenState extends State<CustomerOnboardingScreen> {
                   ? null
                   : (value) => setState(() => _ageDeclared = value == true),
               contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               activeColor: _ink,
               checkColor: _gold,
               checkboxShape: RoundedRectangleBorder(
@@ -392,43 +403,30 @@ class _CustomerOnboardingScreenState extends State<CustomerOnboardingScreen> {
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.stretch,
                                             children: [
-                                              Row(children: [
-                                                const Expanded(
-                                                    child: Divider(
-                                                        color:
-                                                            Color(0xFFE8C34F),
-                                                        endIndent: 14)),
-                                                Flexible(
-                                                    flex: 3,
-                                                    child: Container(
-                                                        padding:
-                                                            const EdgeInsets
-                                                                .symmetric(
-                                                                horizontal: 15,
-                                                                vertical: 7),
-                                                        decoration: BoxDecoration(
-                                                            color: const Color(
-                                                                0xFFFFEDAB),
-                                                            borderRadius:
-                                                                BorderRadius.circular(
-                                                                    20)),
-                                                        child: Text(
-                                                            _text(
-                                                                'Antes de começar',
-                                                                'Antes de empezar'),
-                                                            textAlign: TextAlign
-                                                                .center,
-                                                            style: const TextStyle(
-                                                                fontSize: 12,
-                                                                fontWeight:
-                                                                    FontWeight.w700,
-                                                                color: _ink)))),
-                                                const Expanded(
-                                                    child: Divider(
-                                                        color:
-                                                            Color(0xFFE8C34F),
-                                                        indent: 14))
-                                              ]),
+                                              Center(
+                                                  child: Container(
+                                                      padding:
+                                                          const EdgeInsets
+                                                              .symmetric(
+                                                              horizontal: 15,
+                                                              vertical: 7),
+                                                      decoration: BoxDecoration(
+                                                          color: const Color(
+                                                              0xFFFFEDAB),
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                  20)),
+                                                      child: Text(
+                                                          _text(
+                                                              'Antes de começar',
+                                                              'Antes de empezar'),
+                                                          textAlign: TextAlign
+                                                              .center,
+                                                          style: const TextStyle(
+                                                              fontSize: 12,
+                                                              fontWeight:
+                                                                  FontWeight.w700,
+                                                              color: _ink)))),
                                               const SizedBox(height: 12),
                                               Semantics(
                                                   header: true,
@@ -636,28 +634,15 @@ class _CustomerOnboardingScreenState extends State<CustomerOnboardingScreen> {
                                                         : widget.onSignOut,
                                                     child: const LocalizedText(
                                                         'Sair da conta')),
-                                              const SizedBox(height: 13),
-                                              Row(children: [
-                                                const Expanded(
-                                                    child: Divider(
-                                                        indent: 28,
-                                                        endIndent: 12)),
-                                                Flexible(
-                                                    flex: 3,
-                                                    child: Text(
-                                                        _text('UMA SOLUÇÃO',
-                                                            'UNA SOLUCIÓN'),
-                                                        textAlign:
-                                                            TextAlign.center,
-                                                        style: const TextStyle(
-                                                            fontSize: 10,
-                                                            letterSpacing: 2,
-                                                            color: _muted))),
-                                                const Expanded(
-                                                    child: Divider(
-                                                        indent: 12,
-                                                        endIndent: 28))
-                                              ]),
+                                              const SizedBox(height: 16),
+                                              Text(
+                                                  _text('UMA SOLUÇÃO',
+                                                      'UNA SOLUCIÓN'),
+                                                  textAlign: TextAlign.center,
+                                                  style: const TextStyle(
+                                                      fontSize: 10,
+                                                      letterSpacing: 2,
+                                                      color: _muted)),
                                               const SizedBox(height: 8),
                                               const Text('LOUMAK',
                                                   textAlign: TextAlign.center,

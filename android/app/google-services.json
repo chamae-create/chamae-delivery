@@ -14,6 +14,22 @@
       },
       "oauth_client": [
         {
+          "client_id": "302882774102-jmektrut4mj7f56fmsj8u518cths03i9.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "br.com.loumak.chamae",
+            "certificate_hash": "bff945add27f4962b20cd9ee426ad8ed23ad1bea"
+          }
+        },
+        {
+          "client_id": "302882774102-kosi745b9ie97lahvev2tcotkbk9p8oj.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "br.com.loumak.chamae",
+            "certificate_hash": "0e031c8441e4ed5c2afccfae6e590f3c5e13c0b0"
+          }
+        },
+        {
           "client_id": "302882774102-q1j4vc3f9jhv3a0kgm6lq9gmjhet9ucq.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {

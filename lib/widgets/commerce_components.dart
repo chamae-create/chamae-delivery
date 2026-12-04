@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/theme.dart';
@@ -692,9 +694,37 @@ class ConvenienceCampaign extends StatefulWidget {
 
 class _ConvenienceCampaignState extends State<ConvenienceCampaign> {
   int selected = 0;
+  bool _paused = false;
   final pages = PageController();
+  Timer? _autoPlayTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _autoPlayTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (!mounted || _paused || !pages.hasClients) return;
+      final next = (selected + 1) % 2;
+      pages.animateToPage(
+        next,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 600),
+        curve: Curves.easeInOut,
+      );
+    });
+  }
+
+  void _pauseAutoPlay() {
+    _paused = true;
+  }
+
+  void _resumeAutoPlay() {
+    _paused = false;
+  }
+
   @override
   void dispose() {
+    _autoPlayTimer?.cancel();
     pages.dispose();
     super.dispose();
   }
@@ -710,71 +740,38 @@ class _ConvenienceCampaignState extends State<ConvenienceCampaign> {
           decoration: CustomerVisual.panel(dark: true).copyWith(
             borderRadius: widget.compact
                 ? BorderRadius.circular(20)
-                : const BorderRadius.vertical(bottom: Radius.circular(28)),
+                : const BorderRadius.vertical(bottom: Radius.circular(22)),
           ),
           child: Column(
             children: [
-              AspectRatio(
-                aspectRatio: 16 / 9,
-                child: PageView(
-                  key: const ValueKey('premium-campaign-carousel'),
-                  controller: pages,
-                  onPageChanged: (value) => setState(() => selected = value),
-                  children: [
-                    _slide('assets/images/banners/home_hero_pitstop_v8.jpg'),
-                    _slide('assets/images/banners/home_hero_kaipi_fruit.jpg'),
-                  ],
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: widget.compact ? 148 : 190,
                 ),
-              ),
-              if (!widget.compact)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  decoration: const BoxDecoration(
-                    color: Color(0xFF15120D),
-                    border: Border(top: BorderSide(color: Color(0xFFA5751D))),
-                  ),
-                  child: IntrinsicHeight(
-                    child: Row(
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: Listener(
+                    onPointerDown: (_) => _pauseAutoPlay(),
+                    onPointerUp: (_) => _resumeAutoPlay(),
+                    onPointerCancel: (_) => _resumeAutoPlay(),
+                    child: PageView(
+                      key: const ValueKey('premium-campaign-carousel'),
+                      controller: pages,
+                      onPageChanged: (value) => setState(() => selected = value),
                       children: [
-                        _benefit(
-                          Icons.storefront_outlined,
-                          es
-                              ? 'Catálogo\na tu alcance'
-                              : 'Catálogo\nna sua mão',
-                        ),
-                        const VerticalDivider(
-                          color: Color(0xFF6D501F),
-                          width: 14,
-                        ),
-                        _benefit(
-                          Icons.lock_outline,
-                          es
-                              ? 'Compra con\nseguridad'
-                              : 'Compra com\nsegurança',
-                        ),
-                        const VerticalDivider(
-                          color: Color(0xFF6D501F),
-                          width: 14,
-                        ),
-                        _benefit(
-                          Icons.inventory_2_outlined,
-                          es
-                              ? 'Conveniencia\npara tu día'
-                              : 'Conveniência\npara seu dia',
-                        ),
+                        _slide('assets/images/banners/home_hero_pitstop_v8.jpg'),
+                        _slide('assets/images/banners/home_hero_kaipi_fruit.jpg'),
                       ],
                     ),
                   ),
                 ),
+              ),
             ],
           ),
         ),
         if (!widget.compact)
           SizedBox(
-            height: 22,
+            height: 18,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -815,29 +812,15 @@ class _ConvenienceCampaignState extends State<ConvenienceCampaign> {
     );
   }
 
-  Widget _slide(String assetPath) => Image.asset(
-        assetPath,
-        fit: BoxFit.contain,
-        width: double.infinity,
-        height: double.infinity,
-        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-      );
-  Widget _benefit(IconData icon, String label) => Expanded(
-        child: Row(
-          children: [
-            Icon(icon, color: AppTheme.primaryYellow, size: 22),
-            const SizedBox(width: 5),
-            Expanded(
-              child: Text(
-                label,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 9,
-                  height: 1.15,
-                ),
-              ),
-            ),
-          ],
+  Widget _slide(String assetPath) => Container(
+        color: const Color(0xFF0B0B0B),
+        alignment: Alignment.center,
+        child: Image.asset(
+          assetPath,
+          fit: BoxFit.contain,
+          width: double.infinity,
+          height: double.infinity,
+          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
         ),
       );
 }

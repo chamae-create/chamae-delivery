@@ -11,6 +11,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/models.dart';
 import '../core/catalog.dart';
@@ -84,11 +85,14 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
       _deliveryQuote = DeliveryQuoteController(
         widget.quoter ?? FirebaseDeliveryQuoter(),
       );
-      if (_deliveryAddress != null) _deliveryQuote!.refresh(_deliveryAddress!);
+      if (_canQuoteAddress(_deliveryAddress)) {
+        _deliveryQuote!.refresh(_deliveryAddress!);
+      }
     }
     if (widget.products == null || widget.workspace != null) {
       _workspace = widget.workspace ?? FirebaseCustomerWorkspace();
       _workspaceReady = false;
+      unawaited(_loadLocalFavorites());
       _restoreCart();
     }
     _productsStream = widget.products ??
@@ -232,9 +236,8 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
             : restored.notices.toSet().join('\n');
         final favs = data['favorites'];
         if (favs is List) {
-          _favorites
-            ..clear()
-            ..addAll(favs.whereType<String>());
+          _favorites.addAll(favs.whereType<String>());
+          unawaited(_saveLocalFavorites());
         }
         final contact = data['contact'];
         if (contact is Map) {
@@ -290,6 +293,29 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
     });
   }
 
+  String _favoritesStorageKey() {
+    final uid = Firebase.apps.isNotEmpty
+        ? FirebaseAuth.instance.currentUser?.uid
+        : null;
+    return 'chamae.favorites.${uid ?? 'guest'}';
+  }
+
+  Future<void> _loadLocalFavorites() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(_favoritesStorageKey());
+      if (!mounted || saved == null || saved.isEmpty) return;
+      setState(() => _favorites.addAll(saved));
+    } catch (_) {}
+  }
+
+  Future<void> _saveLocalFavorites() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_favoritesStorageKey(), _favorites.toList());
+    } catch (_) {}
+  }
+
   void _toggleFavorite(Product product) {
     HapticFeedback.selectionClick();
     setState(() {
@@ -297,6 +323,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
         _favorites.remove(product.id);
       }
     });
+    unawaited(_saveLocalFavorites());
     if (_workspace != null && _workspaceReady) {
       _workspace!.save({'favorites': _favorites.toList()}).catchError((Object _) {});
     }
@@ -570,8 +597,18 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
     );
     if (!mounted || address == null) return;
     setState(() => _deliveryAddress = address);
-    _deliveryQuote?.refresh(address);
+    if (_canQuoteAddress(address)) {
+      _deliveryQuote?.refresh(address);
+    } else {
+      _deliveryQuote?.clear();
+    }
   }
+
+  bool _canQuoteAddress(DeliveryAddress? address) =>
+      address != null &&
+      address.confirmed &&
+      address.hasCoordinates &&
+      ['BR', 'PY'].contains(address.countryCode);
 
   void _abrirMenuApple() {
     Navigator.push(
@@ -581,6 +618,10 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
           CustomerProfileScreen(
             address: _deliveryAddress,
             selectAddress: _selectDeliveryLocation,
+            favoriteIds: Set<String>.from(_favorites),
+            catalogProducts: _latestProducts.values.toList(),
+            onAddToCart: _addToCart,
+            onToggleFavorite: _toggleFavorite,
           ),
         ),
       ),
@@ -599,8 +640,14 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
     if (normalized.contains('cervej')) {
       return 'assets/images/categories/cat_cervejas.jpg';
     }
-    if (normalized.contains('destilad') || normalized.contains('vinh')) {
+    if (normalized.contains('destilad')) {
       return 'assets/images/categories/cat_destilados.jpg';
+    }
+    if (normalized.contains('vinh')) {
+      return 'assets/images/categories/cat_vinhos.jpg';
+    }
+    if (normalized.contains('kaipi')) {
+      return 'assets/images/categories/cat_kaipi_fruit.jpg';
     }
     if (normalized.contains('refrigerant') || normalized.contains('suco')) {
       return 'assets/images/categories/cat_refrigerantes.jpg';
@@ -616,9 +663,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
     if (normalized.contains('snack') || normalized.contains('doce')) {
       return 'assets/images/categories/cat_snacks.jpg';
     }
-    if (normalized.contains('conven') ||
-        normalized.contains('kaipi') ||
-        normalized.contains('promo')) {
+    if (normalized.contains('conven') || normalized.contains('promo')) {
       return 'assets/images/categories/cat_conveniencia.jpg';
     }
     return fallbackUrl;
@@ -698,25 +743,37 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
         cartCount: _totalItemsCount,
       );
 
+  String _canonicalCategoryName(String raw) {
+    final trimmed = raw.trim();
+    final key = trimmed.toLowerCase();
+    for (final known in _categories) {
+      if (known.toLowerCase() == key) return known;
+    }
+    return trimmed;
+  }
+
   Widget _buildCategoryOverview(List<Product> catalog) {
     final products = visibleCatalogProducts(catalog)
         .where((p) => !restrictedCatalogProduct(p))
         .toList();
-    final categories = products
-        .map((p) => p.category)
-        .toSet()
-        .where(
-          (c) =>
-              !_isRestrictedCategory(c) &&
-              (_searchQuery.isEmpty ||
-                  c.toLowerCase().contains(_searchQuery) ||
-                  products.any(
-                    (p) =>
-                        p.category == c &&
-                        p.name.toLowerCase().contains(_searchQuery),
-                  )),
-        )
-        .toList();
+    final seenKeys = <String>{};
+    final categories = <String>[];
+    for (final p in products) {
+      final canonical = _canonicalCategoryName(p.category);
+      final key = canonical.toLowerCase();
+      if (key.isEmpty || _isRestrictedCategory(canonical) || !seenKeys.add(key)) {
+        continue;
+      }
+      if (_searchQuery.isEmpty ||
+          key.contains(_searchQuery) ||
+          products.any(
+            (item) =>
+                item.category.trim().toLowerCase() == key &&
+                item.name.toLowerCase().contains(_searchQuery),
+          )) {
+        categories.add(canonical);
+      }
+    }
     if (categories.isEmpty) {
       return const Padding(
         padding: EdgeInsets.all(24),
@@ -747,8 +804,10 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
         itemCount: categories.length,
         itemBuilder: (context, index) {
           final category = categories[index];
-          final matching =
-              products.where((p) => p.category == category).toList();
+          final key = category.trim().toLowerCase();
+          final matching = products
+              .where((p) => p.category.trim().toLowerCase() == key)
+              .toList();
           return CategoryBannerTile(
             key: ValueKey('category-$category'),
             title: category,
@@ -1084,6 +1143,38 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
           ),
         ),
       ],
+      if (products.where((p) => _favorites.contains(p.id)).isNotEmpty) ...[
+        SliverToBoxAdapter(
+          child: _sectionTitle(
+            'Seus favoritos',
+            Icons.favorite_rounded,
+            action: 'Ver todos',
+            onAction: _abrirMenuApple,
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: 170 + 190 * (MediaQuery.textScalerOf(context).scale(1) - 1),
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              itemCount: products.where((p) => _favorites.contains(p.id)).length,
+              separatorBuilder: (context, index) => const SizedBox(width: 10),
+              itemBuilder: (context, i) {
+                final favList =
+                    products.where((p) => _favorites.contains(p.id)).toList();
+                return SizedBox(
+                  width: ((MediaQuery.sizeOf(context).width - 58) / 4).clamp(
+                    106.0,
+                    180.0,
+                  ),
+                  child: _buildProductCard(favList[i]),
+                );
+              },
+            ),
+          ),
+        ),
+      ],
       if (popular.isNotEmpty) ...[
         SliverToBoxAdapter(
           child: _sectionTitle(
@@ -1178,24 +1269,29 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
     final eligible = visibleCatalogProducts(_latestProducts.values.toList())
         .where((p) => !restrictedCatalogProduct(p))
         .toList();
+    final seenKeys = <String>{'todos'};
+    final uniqueCategories = <String>[];
+    for (final c in _categories) {
+      final key = c.trim().toLowerCase();
+      if (c != 'Todos' &&
+          !_isRestrictedCategory(c) &&
+          eligible.any((p) => p.category.trim().toLowerCase() == key) &&
+          seenKeys.add(key)) {
+        uniqueCategories.add(c);
+      }
+    }
+    for (final p in eligible) {
+      final canonical = _canonicalCategoryName(p.category);
+      final key = canonical.toLowerCase();
+      if (key.isNotEmpty &&
+          !_isRestrictedCategory(canonical) &&
+          seenKeys.add(key)) {
+        uniqueCategories.add(canonical);
+      }
+    }
     final shortcuts = [
       'Todos',
-      ...<String>{
-        ..._categories.where(
-          (c) =>
-              c != 'Todos' &&
-              !_isRestrictedCategory(c) &&
-              eligible.any((p) => p.category == c),
-        ),
-        ...eligible
-            .map((p) => p.category)
-            .where(
-              (c) =>
-                  c.trim().isNotEmpty &&
-                  c != 'Todos' &&
-                  !_isRestrictedCategory(c),
-            ),
-      },
+      ...uniqueCategories,
       if (eligible.any((p) => p.isOffer)) 'Ofertas do Dia',
       if (eligible.any((p) => p.isCombo)) 'Combos Festa',
     ];

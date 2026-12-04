@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import '../core/models.dart';
 import 'customer_sign_in_configuration.dart';
@@ -92,12 +93,38 @@ class FirebaseCustomerAuth implements CustomerAuth {
           throw const CustomerAuthFailure(
               'Use o app para Android, iPhone ou a versão Web para entrar.');
         }
-        final credential = await _nativeGoogleCredential();
-        if (link) {
-          result = await old.linkWithCredential(credential);
-        } else {
-          result = await auth.signInWithCredential(credential);
+        UserCredential nativeResult;
+        try {
+          final credential = await _nativeGoogleCredential();
+          nativeResult = link
+              ? await old.linkWithCredential(credential)
+              : await auth.signInWithCredential(credential);
+        } on GoogleSignInException catch (e) {
+          final desc = e.description?.trim() ?? '';
+          final userCanceledCleanly =
+              e.code == GoogleSignInExceptionCode.canceled && desc.isEmpty;
+          if (userCanceledCleanly) rethrow;
+          debugPrint(
+              '[customer-auth] GoogleSignIn fallback OAuth (${e.code.name}: $desc)');
+          nativeResult = link
+              ? await old.linkWithProvider(provider)
+              : await auth.signInWithProvider(provider);
+        } on PlatformException catch (e) {
+          final msg = e.message?.trim() ?? '';
+          final userCanceledCleanly = [
+                'sign_in_canceled',
+                'canceled',
+                'USER_CANCELED',
+              ].contains(e.code) &&
+              msg.isEmpty;
+          if (userCanceledCleanly) rethrow;
+          debugPrint(
+              '[customer-auth] PlatformException fallback OAuth (${e.code}: $msg)');
+          nativeResult = link
+              ? await old.linkWithProvider(provider)
+              : await auth.signInWithProvider(provider);
         }
+        result = nativeResult;
       }
       final expectedUid = link ? old.uid : result.user?.uid;
       if (expectedUid == null || result.user?.uid != expectedUid) {
@@ -154,12 +181,26 @@ class FirebaseCustomerAuth implements CustomerAuth {
         throw const CustomerAuthFailure(
             'Esta forma de entrada ainda não está disponível. Tente novamente mais tarde.');
       }
-      throw const CustomerAuthFailure(
-          'Não foi possível entrar agora. Confira sua conexão e tente novamente.');
+      throw CustomerAuthFailure(
+          'Não foi possível entrar agora (${e.code}). Confira sua conexão e tente novamente.');
     } on GoogleSignInException catch (e) {
-      throw CustomerAuthFailure(e.code == GoogleSignInExceptionCode.canceled
-          ? 'Entrada cancelada. Você pode tentar novamente.'
-          : 'Não foi possível entrar com Google agora. Tente novamente mais tarde.');
+      if (e.code == GoogleSignInExceptionCode.canceled) {
+        final desc = e.description?.trim() ?? '';
+        throw CustomerAuthFailure(desc.isNotEmpty
+            ? 'Entrada cancelada ($desc)'
+            : 'Entrada cancelada. Você pode tentar novamente.');
+      }
+      throw CustomerAuthFailure(
+          'Erro Google Sign-In [${e.code.name}]: ${e.description ?? e.toString()}');
+    } on PlatformException catch (e) {
+      if (e.code == 'sign_in_canceled' ||
+          e.code == 'canceled' ||
+          e.code == 'USER_CANCELED') {
+        throw const CustomerAuthFailure(
+            'Entrada cancelada. Você pode tentar novamente.');
+      }
+      throw CustomerAuthFailure(
+          'Erro na plataforma [${e.code}]: ${e.message ?? e.details ?? e.toString()}');
     }
   }
 
@@ -169,17 +210,26 @@ class FirebaseCustomerAuth implements CustomerAuth {
     throw const CustomerAuthFailure('Sua sessão mudou. Entre novamente.');
   }
 
+  static const String _defaultServerClientId =
+      '302882774102-5vqtg4utv707sjuk8fhmsl4828fq02lj.apps.googleusercontent.com';
+
   Future<AuthCredential> _nativeGoogleCredential() async {
     if (googleCredential != null) return googleCredential!();
+    const envServerClientId = String.fromEnvironment('GOOGLE_SERVER_CLIENT_ID');
     _googleInitialization ??= GoogleSignIn.instance.initialize(
         clientId: const String.fromEnvironment('GOOGLE_IOS_CLIENT_ID').isEmpty
             ? null
             : const String.fromEnvironment('GOOGLE_IOS_CLIENT_ID'),
-        serverClientId:
-            const String.fromEnvironment('GOOGLE_SERVER_CLIENT_ID').isEmpty
-                ? null
-                : const String.fromEnvironment('GOOGLE_SERVER_CLIENT_ID'));
+        serverClientId: envServerClientId.isEmpty
+            ? _defaultServerClientId
+            : envServerClientId);
     await _googleInitialization;
+    try {
+      await GoogleSignIn.instance.signOut();
+    } catch (_) {}
+    try {
+      await GoogleSignIn.instance.disconnect();
+    } catch (_) {}
     final account = await GoogleSignIn.instance.authenticate();
     final token = account.authentication.idToken;
     if (token == null) {
