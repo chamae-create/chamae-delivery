@@ -735,38 +735,30 @@ class _ConvenienceCampaignState extends State<ConvenienceCampaign> {
     return Column(
       children: [
         Container(
-          margin: EdgeInsets.symmetric(horizontal: widget.compact ? 12 : 0),
-          clipBehavior: Clip.antiAlias,
+          margin: const EdgeInsets.symmetric(horizontal: 16),
           decoration: CustomerVisual.panel(dark: true).copyWith(
-            borderRadius: widget.compact
-                ? BorderRadius.circular(20)
-                : const BorderRadius.vertical(bottom: Radius.circular(22)),
+            borderRadius: BorderRadius.circular(20),
           ),
-          child: Column(
-            children: [
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: widget.compact ? 148 : 190,
-                ),
-                child: AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: Listener(
-                    onPointerDown: (_) => _pauseAutoPlay(),
-                    onPointerUp: (_) => _resumeAutoPlay(),
-                    onPointerCancel: (_) => _resumeAutoPlay(),
-                    child: PageView(
-                      key: const ValueKey('premium-campaign-carousel'),
-                      controller: pages,
-                      onPageChanged: (value) => setState(() => selected = value),
-                      children: [
-                        _slide('assets/images/banners/home_hero_pitstop_v8.jpg'),
-                        _slide('assets/images/banners/home_hero_kaipi_fruit.jpg'),
-                      ],
-                    ),
-                  ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: SizedBox(
+              width: double.infinity,
+              height: widget.compact ? 148 : 190,
+              child: Listener(
+                onPointerDown: (_) => _pauseAutoPlay(),
+                onPointerUp: (_) => _resumeAutoPlay(),
+                onPointerCancel: (_) => _resumeAutoPlay(),
+                child: PageView(
+                  key: const ValueKey('premium-campaign-carousel'),
+                  controller: pages,
+                  onPageChanged: (value) => setState(() => selected = value),
+                  children: [
+                    _slide('assets/images/banners/home_hero_pitstop_v8.jpg'),
+                    _slide('assets/images/banners/home_hero_kaipi_fruit.jpg'),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
         ),
         if (!widget.compact)
@@ -812,16 +804,12 @@ class _ConvenienceCampaignState extends State<ConvenienceCampaign> {
     );
   }
 
-  Widget _slide(String assetPath) => Container(
-        color: const Color(0xFF0B0B0B),
-        alignment: Alignment.center,
-        child: Image.asset(
-          assetPath,
-          fit: BoxFit.contain,
-          width: double.infinity,
-          height: double.infinity,
-          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-        ),
+  Widget _slide(String assetPath) => Image.asset(
+        assetPath,
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
+        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
       );
 }
 

@@ -1295,12 +1295,13 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
       if (eligible.any((p) => p.isOffer)) 'Ofertas do Dia',
       if (eligible.any((p) => p.isCombo)) 'Combos Festa',
     ];
+    final cardHeight = 92 + 26 * (scale - 1).clamp(0.0, 1.5);
     return SizedBox(
-      height: 86 + 26 * (scale - 1),
+      height: cardHeight + 12,
       child: ListView.separated(
         controller: _categoryScrollCtrl,
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
         itemCount: shortcuts.length,
         separatorBuilder: (_, __) => const SizedBox(width: 9),
         itemBuilder: (context, index) {
@@ -1336,9 +1337,10 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
               },
               borderRadius: BorderRadius.circular(14),
               child: Container(
-                constraints: const BoxConstraints(minWidth: 84),
+                width: 104,
+                height: cardHeight,
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                 decoration: BoxDecoration(
                   gradient: selected ? CustomerVisual.gold : null,
                   color: selected ? null : Colors.white,
@@ -1358,6 +1360,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                 ),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     Icon(
                       iconData,
@@ -1369,7 +1372,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                     const SizedBox(height: 5),
                     LocalizedText(
                       category,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
                       style: TextStyle(
