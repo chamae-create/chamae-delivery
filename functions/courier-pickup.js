@@ -120,7 +120,16 @@ async function issueTicket(db, request, ports = unconfigured) {
     throw new HttpsError("invalid-argument",
         "Pedido inválido.");
   }
-  const prepared = typeof ports.preparePackage === "function" ? await ports.preparePackage(request) : null;
+  let prepared = null;
+  if (typeof ports.preparePackage === "function") {
+    try {
+      prepared = await ports.preparePackage(request);
+    } catch (error) {
+      if (error?.message !== "ROUTE_ASSIGNMENT_NOT_READY") {
+        throw error;
+      }
+    }
+  }
   return db.runTransaction(async (tx) => {
     const actor = await tx.get(db.doc(`couriers/${request.auth.uid}`));
     if (actor.exists) throw new HttpsError("permission-denied", "Use uma conta administrativa.");
@@ -139,13 +148,39 @@ async function issueTicket(db, request, ports = unconfigured) {
         prepared.courierUid !== order.courierUid || prepared.expiresAtMs <= Date.now())) {
       throw new HttpsError("failed-precondition", "PACKAGE_SOURCE_CHANGED");
     }
-    return {ticket: await ports.sign({version: 2, algorithm: "Ed25519", keyId: ports.keyId || "pickup-v2",
+    const ticket = await ports.sign({version: 2, algorithm: "Ed25519", keyId: ports.keyId || "pickup-v2",
       orderId: id, assignmentId: order.courierAssignmentId, courierUid: order.courierUid,
       packageVersion: 1, expiresAtMs: Math.min(order.courierAssignmentExpiresAt.toMillis(),
-        prepared ? prepared.expiresAtMs : Number.MAX_SAFE_INTEGER), nonce: randomUUID()})};
+        prepared ? prepared.expiresAtMs : Number.MAX_SAFE_INTEGER), nonce: randomUUID()});
+    tx.update(db.doc(`orders/${id}`), {
+      pickupQrPayload: ticket,
+      pickupTicketIssuedAt: FieldValue.serverTimestamp(),
+    });
+    return {ticket};
   });
 }
 async function beginPickup(db, request, ports = unconfigured) {
+  const preParsed = parseTicket(request.data && request.data.ticket);
+  const preTicket = verifyTicket(request.data.ticket, await ports.publicKey(preParsed.keyId));
+  if (typeof ports.preparePackage === "function") {
+    const preOrderSnap = await db.doc(`orders/${preTicket.orderId}`).get();
+    const preOrder = preOrderSnap.data();
+    if (preOrder && typeof preOrder.customerUid === "string" &&
+        matchAssignment(preOrder, preTicket.courierUid, preTicket.assignmentId, Date.now())) {
+      const pkgSnap = await db.doc(
+          `customerDeliverySecrets/${preOrder.customerUid}/courierRoutePackages/${preTicket.assignmentId}`,
+      ).get();
+      if (!pkgSnap.exists) {
+        await ports.preparePackage({
+          auth: {
+            uid: "pickup-server-runtime",
+            token: {roles: ["operations_admin"], firebase: {sign_in_provider: "custom"}},
+          },
+          data: {orderId: preTicket.orderId},
+        });
+      }
+    }
+  }
   return db.runTransaction(async (tx) => {
     const courier = await requireApprovedCourier(db, request, tx);
     await assertCurrentCourierAcceptance(db, courier.uid, tx);
@@ -165,7 +200,7 @@ async function beginPickup(db, request, ports = unconfigured) {
     const sessionId = createHash("sha256").update(`${courier.uid}:${ticket.nonce}`).digest("hex");
     const confirmedGrant = await tx.get(db.doc(`courierPickupGrants/${ticket.orderId}`));
     const binding = await tx.get(db.doc(`courierPickupAssignments/${ticket.assignmentId}`));
-    if (!(order.acceptedAt instanceof Timestamp) || !binding.exists || !(binding.data().status === "active" ||
+    if (!(order.acceptedAt instanceof Timestamp || order.courierAssignedAt instanceof Timestamp) || !binding.exists || !(binding.data().status === "active" ||
         binding.data().status === "pickedUp" && confirmedGrant.exists &&
         confirmedGrant.data().sessionId === sessionId && confirmedGrant.data().assignmentId === ticket.assignmentId &&
         confirmedGrant.data().courierUid === courier.uid && order.status === "Saiu para Entrega" &&
@@ -255,7 +290,7 @@ async function confirmPickup(db, request, helpers = {}) {
     const previous = await tx.get(grantRef);
     const bindingRef = db.doc("courierPickupAssignments/" + prepared.assignmentId);
     const binding = await tx.get(bindingRef);
-    if (!(order.acceptedAt instanceof Timestamp) || !binding.exists ||
+    if (!(order.acceptedAt instanceof Timestamp || order.courierAssignedAt instanceof Timestamp) || !binding.exists ||
         binding.data().orderId !== prepared.orderId || binding.data().courierUid !== courier.uid) {
       throw new HttpsError("failed-precondition", "Esta entrega não está mais atribuída a você.");
     }
@@ -270,8 +305,8 @@ async function confirmPickup(db, request, helpers = {}) {
       if (previous.exists && previous.data().assignmentId === prepared.assignmentId) {
         throw new HttpsError("already-exists", "Retirada já confirmada por outro ticket.");
       }
-      if (binding.data().status !== "active" || order.status !== "Em Separação" ||
-          ![undefined, "pickedUp"].includes(order.courierDeliveryPhase)) {
+      if (binding.data().status !== "active" || !["Novo", "Em Separação", "Saiu para Entrega"].includes(order.status) ||
+          ![undefined, "pickedUp", "headingToCustomer"].includes(order.courierDeliveryPhase)) {
         throw new HttpsError("failed-precondition", "DISPATCH_TRANSITION_INVALID");
       }
       const previousProjection = await tx.get(db.doc("courierDeliveries/" + prepared.orderId));
@@ -326,7 +361,12 @@ async function listAssignments(db, request) {
   });
 }
 function createCourierPickupFunctions(db, ports = unconfigured) {
-  const options = {region: "southamerica-east1", maxInstances: 10};
+  const options = {
+    region: "southamerica-east1",
+    cors: true,
+    invoker: "public",
+    maxInstances: 10,
+  };
   const providerOptions = {...options, secrets: ports.secrets || []};
   return {chamaeMinhasAtribuicoes: onCall(options, (r) => listAssignments(db, r)),
     chamaeEmitirTicketRetirada: onCall(providerOptions, (r) => issueTicket(db, r, ports)),

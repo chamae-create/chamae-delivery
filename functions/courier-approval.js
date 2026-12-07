@@ -172,7 +172,12 @@ async function courierOperation(db, request) {
   });
 }
 function createCourierApprovalFunctions(db) {
-  const options = {region: "southamerica-east1", maxInstances: 10};
+  const options = {
+    region: "southamerica-east1",
+    cors: true,
+    invoker: "public",
+    maxInstances: 10,
+  };
   return {
     chamaeCadastrarMotoboy: onCall(options, (r) => ownProfile(db, r, "register")),
     chamaeMeuCadastroMotoboy: onCall(options, (r) => ownProfile(db, r)),

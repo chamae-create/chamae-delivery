@@ -161,7 +161,12 @@ async function courierState(db, request) {
     mode: courier.profile.settlementMode === "perDelivery" ? "perDelivery" : "shift", amountVisible: false};
 }
 function createCourierEventFunctions(db, helpers = {}) {
-  const options = {region: "southamerica-east1", maxInstances: 10};
+  const options = {
+    region: "southamerica-east1",
+    cors: true,
+    invoker: "public",
+    maxInstances: 10,
+  };
   return {chamaeSincronizarEventoMotoboy: onCall(options, (r) => submitCourierEvent(db, r, helpers)),
     chamaeEstadoOperacionalMotoboy: onCall(options, (r) => courierState(db, r))};
 }
