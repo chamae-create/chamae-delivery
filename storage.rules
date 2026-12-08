@@ -14,16 +14,29 @@ service firebase.storage {
     }
 
     // Courier profile selfies/photos used in courier-photo flow.
-    // Bounded to 512 KB JPEG/PNG uploaded solely by the owning authenticated user.
+    // Bounded to 5 MB image uploaded solely by the owning authenticated user.
     match /courier-photos/{uid}/{fileName} {
-      allow read: if isSignedIn() && (request.auth.uid == uid || isOperationsAdmin());
+      allow get: if isSignedIn();
+      allow list: if isSignedIn() && (request.auth.uid == uid || isOperationsAdmin());
       allow write: if isSignedIn()
         && request.auth.uid == uid
-        && fileName.matches('^profile-[a-f0-9-]{8,64}\\.(jpg|jpeg|png)$')
+        && fileName.matches('^(profile-)?[a-f0-9-]{8,64}\\.(jpg|jpeg|png)$')
         && request.resource != null
         && request.resource.size > 0
-        && request.resource.size <= 512 * 1024
-        && request.resource.contentType in ['image/jpeg', 'image/png'];
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // Customer profile photos: 5 MB max, image/* only, owner-only write/delete.
+    match /users/{uid}/profile.jpg {
+      allow get: if request.auth != null;
+      allow create, update: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+      allow delete: if request.auth != null && request.auth.uid == uid;
     }
 
     match /{allPaths=**} {

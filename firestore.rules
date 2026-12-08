@@ -139,7 +139,8 @@ service cloud.firestore {
         && !exists(/databases/$(database)/documents/customerOrderCancellations/$(request.auth.uid)/orders/$(documentId))
         && (!exists(/databases/$(database)/documents/customerActiveOrders/$(request.auth.uid))
           || get(/databases/$(database)/documents/customerActiveOrders/$(request.auth.uid)).data.get('active', false) != true
-          || get(/databases/$(database)/documents/customerActiveOrders/$(request.auth.uid)).data.get('orderId', '') == documentId)
+          || get(/databases/$(database)/documents/customerActiveOrders/$(request.auth.uid)).data.get('orderId', '') == documentId
+          || get(/databases/$(database)/documents/orders/$(get(/databases/$(database)/documents/customerActiveOrders/$(request.auth.uid)).data.get('orderId', ''))).data.get('status', 'Novo') in ['Concluído', 'Concluido', 'Entregue', 'delivered', 'Cancelado', 'Cancelada'])
         && confirmedDestination(data)
         && verifiedCustomerIdentity()
         && data.get('customerFlowVersion', 0) == 2
@@ -194,7 +195,9 @@ service cloud.firestore {
 
     match /orders/{orderId} {
       allow create: if signedIn() && !isCourierAccount() && validOrderCreate(request.resource.data, orderId);
-      allow read: if signedIn() && !isCourierAccount()
+      allow get: if signedIn() && !isCourierAccount()
+        && (resource == null || ownsOrder(resource.data) || isOperations() || isFinance());
+      allow list: if signedIn() && !isCourierAccount()
         && (ownsOrder(resource.data) || isOperations() || isFinance());
       // Every operational/financial mutation uses authenticated backend.
       allow update, delete: if false;
@@ -247,9 +250,8 @@ service cloud.firestore {
       allow write: if false;
     }
     match /courierPolicies/{id} {
-      allow get: if id == 'current'
-        && resource.data.get('published', false) == true && resource.data.get('draft', true) == false;
-      allow list, write: if false;
+      allow read: if true;
+      allow write: if false;
     }
     match /courierPolicyAcceptances/{uid} { allow read, write: if false; }
     match /courierConsentEvents/{uid}/events/{id} { allow read, write: if false; }
@@ -374,6 +376,16 @@ service cloud.firestore {
         allow write: if false;
       }
     }
+    match /users/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['photoUrl', 'updatedAt'])
+        && (!('photoUrl' in request.resource.data)
+          || request.resource.data.photoUrl == null
+          || request.resource.data.photoUrl is string);
+      allow list, delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

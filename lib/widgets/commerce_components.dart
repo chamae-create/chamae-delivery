@@ -695,7 +695,7 @@ class ConvenienceCampaign extends StatefulWidget {
 class _ConvenienceCampaignState extends State<ConvenienceCampaign> {
   int selected = 0;
   bool _paused = false;
-  final pages = PageController();
+  final pages = PageController(viewportFraction: 1.0);
   Timer? _autoPlayTimer;
 
   @override
@@ -734,30 +734,21 @@ class _ConvenienceCampaignState extends State<ConvenienceCampaign> {
     final es = Localizations.localeOf(context).languageCode == 'es';
     return Column(
       children: [
-        Container(
-          margin: const EdgeInsets.symmetric(horizontal: 16),
-          decoration: CustomerVisual.panel(dark: true).copyWith(
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(20),
-            child: SizedBox(
-              width: double.infinity,
-              height: widget.compact ? 148 : 190,
-              child: Listener(
-                onPointerDown: (_) => _pauseAutoPlay(),
-                onPointerUp: (_) => _resumeAutoPlay(),
-                onPointerCancel: (_) => _resumeAutoPlay(),
-                child: PageView(
-                  key: const ValueKey('premium-campaign-carousel'),
-                  controller: pages,
-                  onPageChanged: (value) => setState(() => selected = value),
-                  children: [
-                    _slide('assets/images/banners/home_hero_pitstop_v8.jpg'),
-                    _slide('assets/images/banners/home_hero_kaipi_fruit.jpg'),
-                  ],
-                ),
-              ),
+        SizedBox(
+          width: double.infinity,
+          height: widget.compact ? 148 : 190,
+          child: Listener(
+            onPointerDown: (_) => _pauseAutoPlay(),
+            onPointerUp: (_) => _resumeAutoPlay(),
+            onPointerCancel: (_) => _resumeAutoPlay(),
+            child: PageView(
+              key: const ValueKey('premium-campaign-carousel'),
+              controller: pages,
+              onPageChanged: (value) => setState(() => selected = value),
+              children: [
+                _slide('assets/images/banners/home_hero_pitstop_v8.jpg'),
+                _slide('assets/images/banners/home_hero_kaipi_fruit.jpg'),
+              ],
             ),
           ),
         ),
@@ -1266,46 +1257,77 @@ class CommerceProfileBanner extends StatelessWidget {
     required this.name,
     this.phone,
     this.email,
+    this.photoUrl,
+    this.uploading = false,
+    this.onEditPhoto,
   });
   final String name;
-  final String? phone, email;
+  final String? phone, email, photoUrl;
+  final bool uploading;
+  final VoidCallback? onEditPhoto;
+
+  String _initials() {
+    final parts = name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return '';
+    if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
+    return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+  }
+
   @override
-  Widget build(BuildContext context) => Container(
-        clipBehavior: Clip.antiAlias,
-        decoration: CustomerVisual.panel(dark: true).copyWith(
-          borderRadius: const BorderRadius.vertical(
-            top: Radius.circular(18),
-            bottom: Radius.circular(28),
-          ),
-        ),
-        child: PremiumAtmosphere(
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: Image.asset(
-                  'assets/images/profile/profile_card_bg.jpg',
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                ),
-              ),
-              const Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        Color(0x450B0B0B),
-                        Color(0x381D150A),
-                        Color(0x66100E0A),
-                      ],
-                    ),
+  Widget build(BuildContext context) {
+    final trimmedPhoto = photoUrl?.trim() ?? '';
+    final initials = _initials();
+    Widget defaultAvatar() => Container(
+          color: const Color(0xFF1F2229),
+          alignment: Alignment.center,
+          child: initials.isNotEmpty
+              ? Text(
+                  initials,
+                  style: const TextStyle(
+                    color: AppTheme.primaryYellow,
+                    fontSize: 28,
+                    fontWeight: FontWeight.w900,
                   ),
+                )
+              : const Icon(
+                  Icons.person,
+                  color: Colors.white70,
+                  size: 48,
+                ),
+        );
+
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: CustomerVisual.panel(dark: true).copyWith(
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(18),
+          bottom: Radius.circular(28),
+        ),
+        image: const DecorationImage(
+          image: AssetImage('assets/images/fundo_cartao_perfil.jpg'),
+          fit: BoxFit.cover,
+        ),
+      ),
+      child: Stack(
+        children: [
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color(0x660B0B0B),
+                    Color(0x44100E0A),
+                    Color(0x880B0B0B),
+                  ],
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-                child: Column(
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
@@ -1338,51 +1360,75 @@ class CommerceProfileBanner extends StatelessWidget {
                 const SizedBox(height: 6),
                 Row(
                   children: [
-                    Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        Container(
-                          width: 64,
-                          height: 64,
-                          padding: const EdgeInsets.all(3),
-                          decoration: const BoxDecoration(
-                            gradient: CustomerVisual.gold,
-                            shape: BoxShape.circle,
-                          ),
-                          child: const DecoratedBox(
+                    GestureDetector(
+                      key: const Key('profile-avatar-edit'),
+                      onTap: uploading ? null : onEditPhoto,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Container(
+                            width: 92,
+                            height: 92,
                             decoration: BoxDecoration(
-                              color: Color(0xFFE8E5DE),
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(
-                              Icons.person,
-                              color: Colors.white,
-                              size: 48,
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          right: -2,
-                          bottom: -2,
-                          child: Container(
-                            width: 22,
-                            height: 22,
-                            decoration: BoxDecoration(
-                              gradient: CustomerVisual.gold,
                               shape: BoxShape.circle,
                               border: Border.all(
-                                color: AppTheme.obsidianDark,
-                                width: 1.5,
+                                color: const Color(0xFFEAB308),
+                                width: 2.5,
                               ),
                             ),
-                            child: const Icon(
-                              Icons.edit_rounded,
-                              size: 12,
-                              color: AppTheme.obsidianDark,
+                            child: ClipOval(
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  if (trimmedPhoto.isNotEmpty)
+                                    Image.network(
+                                      trimmedPhoto,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, __, ___) =>
+                                          defaultAvatar(),
+                                    )
+                                  else
+                                    defaultAvatar(),
+                                  if (uploading)
+                                    Container(
+                                      color: Colors.black54,
+                                      alignment: Alignment.center,
+                                      child: const SizedBox(
+                                        width: 28,
+                                        height: 28,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2.5,
+                                          color: Color(0xFFEAB308),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                          Positioned(
+                            right: 0,
+                            bottom: 0,
+                            child: Container(
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                gradient: CustomerVisual.gold,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: AppTheme.obsidianDark,
+                                  width: 2,
+                                ),
+                              ),
+                              child: const Icon(
+                                Icons.camera_alt_rounded,
+                                size: 14,
+                                color: AppTheme.obsidianDark,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                     const SizedBox(width: 14),
                     Expanded(
@@ -1474,6 +1520,6 @@ class CommerceProfileBanner extends StatelessWidget {
           ),
             ],
           ),
-        ),
-      );
+        );
+  }
 }

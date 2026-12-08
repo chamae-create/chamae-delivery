@@ -11,7 +11,9 @@ import '../widgets/delivery_pin_card.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../core/models.dart';
 import '../core/theme.dart';
@@ -58,7 +60,173 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       (Firebase.apps.isNotEmpty ? FirebaseCustomerOnboarding() : null);
   late Future<CustomerOnboardingState>? _state = _repository?.load();
   bool _busy = false;
+  bool _uploadingPhoto = false;
+  String? _photoUrl;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPhotoUrl();
+  }
+
+  Future<void> _loadPhotoUrl() async {
+    if (Firebase.apps.isEmpty) return;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    final authPhoto = user.photoURL;
+    if (authPhoto != null && authPhoto.trim().isNotEmpty && mounted) {
+      setState(() => _photoUrl = authPhoto.trim());
+    }
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+      final remote = doc.data()?['photoUrl'];
+      if (remote is String && remote.trim().isNotEmpty && mounted) {
+        setState(() => _photoUrl = remote.trim());
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _openPhotoOptions() async {
+    if (_busy || _uploadingPhoto) return;
+    final hasPhoto = (_photoUrl?.trim() ?? '').isNotEmpty;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.camera_alt_outlined),
+              title: const Text('Tirar foto'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _pickAndUploadPhoto(ImageSource.camera);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Escolher da galeria'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _pickAndUploadPhoto(ImageSource.gallery);
+              },
+            ),
+            if (hasPhoto)
+              ListTile(
+                leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                title: const Text(
+                  'Remover foto',
+                  style: TextStyle(color: Colors.redAccent),
+                ),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _removePhoto();
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickAndUploadPhoto(ImageSource source) async {
+    if (Firebase.apps.isEmpty) return;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    try {
+      final picked = await ImagePicker().pickImage(
+        source: source,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 85,
+      );
+      if (picked == null || !mounted) return;
+      final bytes = await picked.readAsBytes();
+      const maxBytes = 5 * 1024 * 1024;
+      if (bytes.length > maxBytes) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('A foto excede o limite de 5 MB. Escolha outra imagem.'),
+            ),
+          );
+        }
+        return;
+      }
+      setState(() {
+        _uploadingPhoto = true;
+        _error = null;
+      });
+      final ref = FirebaseStorage.instance.ref('users/${user.uid}/profile.jpg');
+      await ref.putData(
+        bytes,
+        SettableMetadata(
+          contentType: 'image/jpeg',
+          cacheControl: 'public, max-age=86400',
+        ),
+      );
+      final url = await ref.getDownloadURL();
+      await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+        'photoUrl': url,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      await user.updatePhotoURL(url);
+      if (mounted) {
+        setState(() => _photoUrl = url);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Não foi possível atualizar a foto de perfil. Tente novamente.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _uploadingPhoto = false);
+    }
+  }
+
+  Future<void> _removePhoto() async {
+    if (Firebase.apps.isEmpty) return;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    setState(() {
+      _uploadingPhoto = true;
+      _error = null;
+    });
+    try {
+      try {
+        await FirebaseStorage.instance
+            .ref('users/${user.uid}/profile.jpg')
+            .delete();
+      } on FirebaseException catch (e) {
+        if (e.code != 'object-not-found') rethrow;
+      }
+      await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+        'photoUrl': null,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      await user.updatePhotoURL(null);
+      if (mounted) {
+        setState(() => _photoUrl = null);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Não foi possível remover a foto agora. Tente novamente.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _uploadingPhoto = false);
+    }
+  }
   void _reloadProfile() {
     final state = _repository?.load();
     setState(() {
@@ -368,6 +536,11 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                       name: fullName,
                       phone: UserSession.whatsapp,
                       email: identity?.email,
+                      photoUrl: _photoUrl,
+                      uploading: _uploadingPhoto,
+                      onEditPhoto: _busy || _uploadingPhoto
+                          ? null
+                          : _openPhotoOptions,
                     ),
                     const SizedBox(height: 12),
                     LayoutBuilder(

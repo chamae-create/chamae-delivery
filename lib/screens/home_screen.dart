@@ -652,6 +652,9 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
     if (normalized.contains('refrigerant') || normalized.contains('suco')) {
       return 'assets/images/categories/cat_refrigerantes.jpg';
     }
+    if (normalized.contains('conven') || normalized.contains('promo')) {
+      return 'assets/images/categories/cat_conveniencia.jpg';
+    }
     if (normalized.contains('água') ||
         normalized.contains('agua') ||
         normalized.contains('gelo')) {
@@ -662,9 +665,6 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
     }
     if (normalized.contains('snack') || normalized.contains('doce')) {
       return 'assets/images/categories/cat_snacks.jpg';
-    }
-    if (normalized.contains('conven') || normalized.contains('promo')) {
-      return 'assets/images/categories/cat_conveniencia.jpg';
     }
     return fallbackUrl;
   }

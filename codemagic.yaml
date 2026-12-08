@@ -93,3 +93,58 @@ workflows:
         auth: integration
         submit_to_testflight: true
         submit_to_app_store: false
+
+  ios-production-testflight:
+    name: Chamae client - PRODUCAO TestFlight (br.com.loumak.chamae)
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    integrations:
+      app_store_connect: chamae_app_store_connect
+    environment:
+      flutter: 3.47.5
+      xcode: latest
+      cocoapods: default
+      groups:
+        - chamae_prod_ios_client
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: br.com.loumak.chamae
+      vars:
+        CHAMAE_ENV: PRODUCTION
+        APP_STORE_APPLE_ID: 6760829521
+    scripts:
+      - name: Resolve locked Flutter dependencies
+        script: flutter pub get --enforce-lockfile
+      - name: Analyze active code
+        script: flutter analyze --no-pub --no-fatal-infos lib
+      - name: Prepare CocoaPods
+        script: |
+          set -euo pipefail
+          flutter build ios --config-only --release --no-codesign --no-pub -t lib/main.dart --dart-define=CHAMAE_ENV=PRODUCTION
+          cd ios
+          pod install
+      - name: Configure authorized App Store signing profiles
+        script: xcode-project use-profiles
+      - name: Select unused TestFlight build number
+        script: |
+          set -euo pipefail
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" || echo 0)
+          if ! [[ "$LATEST" =~ ^[0-9]+$ ]]; then LATEST=0; fi
+          CANDIDATE=$((LATEST + 1))
+          NEW_BUILD_NUMBER=$(( CANDIDATE > 18 ? CANDIDATE : 18 ))
+          echo "NEW_BUILD_NUMBER=$NEW_BUILD_NUMBER" >> "$CM_ENV"
+          echo "Using Production TestFlight build number: $NEW_BUILD_NUMBER (latest=$LATEST)"
+      - name: Build signed production IPA
+        script: |
+          set -euo pipefail
+          flutter build ipa --release --no-pub -t lib/main.dart --build-number="$NEW_BUILD_NUMBER" --dart-define=CHAMAE_ENV=PRODUCTION --export-options-plist="$HOME/export_options.plist"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - build/ios/archive/*.xcarchive
+      - /tmp/xcodebuild_logs/*.log
+      - ios/Podfile.lock
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+        submit_to_app_store: false
