@@ -105,7 +105,7 @@ workflows:
       xcode: latest
       cocoapods: default
       groups:
-        - chamae_prod_ios_client
+        - chamae_beta_ios_client
       ios_signing:
         distribution_type: app_store
         bundle_identifier: br.com.loumak.chamae
