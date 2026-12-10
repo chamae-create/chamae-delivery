@@ -6,6 +6,10 @@
     <string>Usamos sua localização para encontrar o endereço de entrega quando você solicita.</string>
     <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
     <string>Usamos sua localização para calcular o frete e manter o endereço de entrega atualizado.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Usamos a câmera quando você escolhe tirar uma foto para o seu perfil.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>Usamos sua galeria para permitir que você escolha uma foto para o seu perfil.</string>
     <key>GMSApiKey</key>
     <string>$(CHAMAE_MAPS_API_KEY)</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

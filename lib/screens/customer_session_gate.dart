@@ -265,9 +265,11 @@ class _CustomerSessionGateState extends State<CustomerSessionGate>
                   padding: const EdgeInsets.all(24),
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
                     LocalizedText(
-                        error is FirebaseException &&
-                                error.code == 'permission-denied'
-                            ? 'Sua conta entrou, mas o acesso aos dados foi negado. Tente novamente ou entre em contato com o suporte.'
+                        (error is FirebaseException &&
+                                    error.code == 'permission-denied') ||
+                                (error?.toString().contains('permission-denied') ??
+                                    false)
+                            ? 'Sua conta entrou, mas não tem permissão para acessar o perfil de cliente. Contas de motoboy ou em encerramento não operam como cliente; saia e entre com outra conta.'
                             : 'Não foi possível preparar sua conta. Confira a conexão e tente novamente.',
                         textAlign: TextAlign.center),
                     TextButton(

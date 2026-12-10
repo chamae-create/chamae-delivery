@@ -93,7 +93,7 @@ class CustomerOrders {
         await orders?.cancel();
       },
     );
-    return controller.stream;
+    return controller.stream.asBroadcastStream();
   }
 
   Stream<Map<String, dynamic>?> _watch(Object field, String id) {
@@ -168,6 +168,6 @@ class CustomerOrders {
         await orders?.cancel();
       },
     );
-    return controller.stream;
+    return controller.stream.asBroadcastStream();
   }
 }

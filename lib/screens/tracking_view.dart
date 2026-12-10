@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 
 import '../core/operational_order_id.dart';
@@ -308,6 +310,7 @@ class _TrackingViewState extends State<TrackingView> {
                   CustomerJourneyMap(
                     orderId: data['_documentId'],
                     status: status,
+                    orderData: data,
                   ),
                 if (data['pixRequested'] == true &&
                     data['paymentStatus'] != 'Pago' &&
@@ -350,27 +353,10 @@ class _TrackingViewState extends State<TrackingView> {
                   decoration: CustomerVisual.panel(),
                   child: Row(
                     children: [
-                      ClipOval(
-                        child: SizedBox(
-                          width: 44,
-                          height: 44,
-                          child: Image.asset(
-                            'assets/images/states/tracking_moto.jpg',
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: const BoxDecoration(
-                                gradient: CustomerVisual.gold,
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.two_wheeler_rounded,
-                                size: 22,
-                                color: AppTheme.obsidianDark,
-                              ),
-                            ),
-                          ),
-                        ),
+                      _CourierAvatar(
+                        photoReference: data['courierPhoto'] is String
+                            ? (data['courierPhoto'] as String).trim()
+                            : '',
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -404,6 +390,91 @@ class _TrackingViewState extends State<TrackingView> {
           );
         },
       ),
+    );
+  }
+}
+
+class _CourierAvatar extends StatefulWidget {
+  final String photoReference;
+  const _CourierAvatar({required this.photoReference});
+  @override
+  State<_CourierAvatar> createState() => _CourierAvatarState();
+}
+
+class _CourierAvatarState extends State<_CourierAvatar> {
+  Future<Uint8List?>? _bytesFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadIfNeeded();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CourierAvatar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.photoReference != widget.photoReference) {
+      _loadIfNeeded();
+    }
+  }
+
+  void _loadIfNeeded() {
+    final ref = widget.photoReference;
+    if (ref.startsWith('courier-photos/') && Firebase.apps.isNotEmpty) {
+      _bytesFuture = FirebaseStorage.instance
+          .ref(ref)
+          .getData(512 * 1024)
+          .catchError((_) => null);
+    } else {
+      _bytesFuture = null;
+    }
+  }
+
+  Widget _fallback() => Image.asset(
+    'assets/images/states/tracking_moto.jpg',
+    fit: BoxFit.cover,
+    errorBuilder: (_, __, ___) => Container(
+      padding: const EdgeInsets.all(10),
+      decoration: const BoxDecoration(
+        gradient: CustomerVisual.gold,
+        shape: BoxShape.circle,
+      ),
+      child: const Icon(
+        Icons.two_wheeler_rounded,
+        size: 22,
+        color: AppTheme.obsidianDark,
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final ref = widget.photoReference;
+    Widget child;
+    if (ref.startsWith('https://') || ref.startsWith('http://')) {
+      child = Image.network(
+        ref,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => _fallback(),
+      );
+    } else if (_bytesFuture != null) {
+      child = FutureBuilder<Uint8List?>(
+        future: _bytesFuture,
+        builder: (_, snapshot) {
+          final bytes = snapshot.data;
+          if (bytes == null) return _fallback();
+          return Image.memory(
+            bytes,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => _fallback(),
+          );
+        },
+      );
+    } else {
+      child = _fallback();
+    }
+    return ClipOval(
+      child: SizedBox(width: 44, height: 44, child: child),
     );
   }
 }

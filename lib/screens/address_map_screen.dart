@@ -49,7 +49,6 @@ class _AddressMapScreenState extends State<AddressMapScreen> {
   bool _searching = false;
   LatLng _selectedLocation = _fallbackLocation;
   bool _loadingLocation = true;
-  bool _mapReady = false;
   bool _movingMap = false;
   bool _loadingAddress = false;
   int _addressRequestId = 0;
@@ -135,6 +134,47 @@ class _AddressMapScreenState extends State<AddressMapScreen> {
     }
   }
 
+  static const String _loadingAddressPlaceholder = 'Localizando endereço...';
+  static const String _adjustMarkerPlaceholder =
+      'Ajuste o marcador para o local exato da entrega';
+  static const String _unidentifiedAddressPlaceholder =
+      'Endereço não identificado';
+
+  String _inferCountryCode(String text, LatLng location) {
+    final normalized = text.toLowerCase();
+    if (normalized.contains('pedro juan') ||
+        normalized.contains('paraguay') ||
+        normalized.contains('paraguai') ||
+        normalized.contains('amambay')) {
+      return 'PY';
+    }
+    if (normalized.contains('ponta porã') ||
+        normalized.contains('ponta pora') ||
+        normalized.contains('brasil') ||
+        normalized.contains('brazil')) {
+      return 'BR';
+    }
+    // Ponta Porã lies roughly east of -55.735; Pedro Juan Caballero west of it.
+    return location.longitude < -55.735 ? 'PY' : 'BR';
+  }
+
+  bool get _hasPlaceholderAddress =>
+      _addressText == _loadingAddressPlaceholder ||
+      _addressText == _adjustMarkerPlaceholder ||
+      _addressText == _unidentifiedAddressPlaceholder;
+
+  bool get _hasConfirmableAddress {
+    if (_searchController.text.trim().length >= 3) return true;
+    final trimmed = _addressText.trim();
+    return trimmed.isNotEmpty && trimmed != _loadingAddressPlaceholder;
+  }
+
+  String _fallbackAddressForLocation(LatLng location) {
+    final typed = _searchController.text.trim();
+    if (typed.isNotEmpty) return typed;
+    return 'Ponto selecionado (${location.latitude.toStringAsFixed(5)}, ${location.longitude.toStringAsFixed(5)})';
+  }
+
   Future<void> _searchAddress() async {
     final query = _searchController.text.trim();
     if (_searching || query.length < 3) return;
@@ -152,8 +192,15 @@ class _AddressMapScreenState extends State<AddressMapScreen> {
       await _updateAddress(location);
     } catch (_) {
       if (mounted) {
-        setState(() => _locationError =
-            'Não encontramos esse endereço. Confira rua, número e cidade ou escolha o ponto no mapa.');
+        setState(() {
+          _addressText = query;
+          if (_street.isEmpty) _street = query;
+          _countryCode ??= _inferCountryCode(query, _selectedLocation);
+          _lastAddressLocation = _selectedLocation;
+          _loadingAddress = false;
+          _locationError =
+              'Mapa/geocodificação indisponível no momento. Usando o endereço digitado para continuar.';
+        });
       }
     } finally {
       if (mounted) setState(() => _searching = false);
@@ -166,14 +213,16 @@ class _AddressMapScreenState extends State<AddressMapScreen> {
   }) async {
     final controller = _mapController;
     if (controller == null) return;
-    await controller.animateCamera(
-      CameraUpdate.newCameraPosition(
-        CameraPosition(
-          target: location,
-          zoom: zoom,
+    try {
+      await controller.animateCamera(
+        CameraUpdate.newCameraPosition(
+          CameraPosition(
+            target: location,
+            zoom: zoom,
+          ),
         ),
-      ),
-    );
+      );
+    } catch (_) {}
   }
 
   void _onMapCreated(
@@ -181,9 +230,6 @@ class _AddressMapScreenState extends State<AddressMapScreen> {
   ) {
     _mapController = controller;
     if (!mounted) return;
-    setState(() {
-      _mapReady = true;
-    });
     if (!_loadingLocation) {
       _moveCameraTo(
         _selectedLocation,
@@ -264,40 +310,55 @@ class _AddressMapScreenState extends State<AddressMapScreen> {
       if (!mounted || requestId != _addressRequestId) return;
 
       setState(() {
-        _countryCode = result.countryCode;
+        _countryCode = result.countryCode ??
+            _inferCountryCode(
+                address.isNotEmpty ? address : _searchController.text, location);
         _street = result.street;
         _number = result.number;
         _district = result.district;
         _city = result.city;
-        _addressText =
-            address.isNotEmpty ? address : 'Endereço não identificado';
+        _addressText = address.isNotEmpty
+            ? address
+            : _fallbackAddressForLocation(location);
         _lastAddressLocation = location;
         _loadingAddress = false;
       });
     } catch (e) {
       if (!mounted || requestId != _addressRequestId) return;
 
+      final fallbackText = _fallbackAddressForLocation(location);
       setState(() {
-        _countryCode = null;
-        _addressText = 'Endereço não identificado';
+        _countryCode = _inferCountryCode(fallbackText, location);
+        if (_street.isEmpty && _searchController.text.trim().isNotEmpty) {
+          _street = _searchController.text.trim();
+        }
+        _addressText = fallbackText;
+        _lastAddressLocation = location;
         _loadingAddress = false;
       });
     }
   }
 
   void _confirmLocation() {
+    final typed = _searchController.text.trim();
+    final effectiveAddress =
+        (_hasPlaceholderAddress && typed.isNotEmpty) ? typed : _addressText;
+    final effectiveStreet = _street.isNotEmpty
+        ? _street
+        : (typed.isNotEmpty ? typed : effectiveAddress);
     Navigator.pop(
       context,
       AddressMapResult(
-        countryCode: _countryCode,
-        street: _street,
+        countryCode: _countryCode ??
+            _inferCountryCode(effectiveAddress, _selectedLocation),
+        street: effectiveStreet,
         number: _number,
         district: _district,
         city: _city,
         reference: _referenceController.text.trim(),
         latitude: _selectedLocation.latitude,
         longitude: _selectedLocation.longitude,
-        addressText: _addressText,
+        addressText: effectiveAddress,
         complement: _complementController.text.trim(),
       ),
     );
@@ -342,6 +403,7 @@ class _AddressMapScreenState extends State<AddressMapScreen> {
               child: TextField(
                 controller: _searchController,
                 textInputAction: TextInputAction.search,
+                onChanged: (_) => setState(() {}),
                 onSubmitted: (_) => _searchAddress(),
                 decoration: localizedDecoration(
                     context,
@@ -731,11 +793,11 @@ class _AddressMapScreenState extends State<AddressMapScreen> {
                         ),
                       ),
                       onPressed: _loadingLocation ||
-                              !_mapReady ||
                               _movingMap ||
                               _loadingAddress ||
                               _searching ||
-                              (_addressDebounce?.isActive ?? false)
+                              (_addressDebounce?.isActive ?? false) ||
+                              !_hasConfirmableAddress
                           ? null
                           : _confirmLocation,
                       icon: const Icon(

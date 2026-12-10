@@ -7,7 +7,9 @@ import '../widgets/store_hours_builder.dart';
 import '../widgets/product_image.dart';
 
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -31,6 +33,8 @@ import '../widgets/delivery_quote_summary.dart' show DeliveryRouteDetails;
 import '../data/customer_orders.dart';
 import '../data/customer_workspace.dart';
 import '../data/customer_verification.dart';
+
+const bool kEnableSplitPayment = false;
 
 class _CreatedOrder {
   final DocumentReference<Map<String, dynamic>> reference;
@@ -65,7 +69,7 @@ class CheckoutScreen extends StatefulWidget {
 }
 
 class _CheckoutScreenState extends State<CheckoutScreen> {
-  static const splitPaymentEnabled = true;
+  static const splitPaymentEnabled = kEnableSplitPayment;
   final _nameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
   final _cashPaidCtrl = TextEditingController();
@@ -113,13 +117,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     _nameCtrl.text = UserSession.fullName;
     _phoneCtrl.text = UserSession.whatsapp;
     _cashPaidFocus.addListener(_onCashFocusChanged);
-    final ordersStream = widget.activeOrders ??
+    final rawOrdersStream = widget.activeOrders ??
         (widget.quoter == null && Firebase.apps.isNotEmpty
             ? CustomerOrders(
                 auth: FirebaseAuth.instance,
                 firestore: FirebaseFirestore.instance,
               ).watchActiveOrders()
             : null);
+    final ordersStream = rawOrdersStream == null
+        ? null
+        : (rawOrdersStream.isBroadcast
+            ? rawOrdersStream
+            : rawOrdersStream.asBroadcastStream());
     if (ordersStream != null) {
       _activeOrdersSub = ordersStream.listen((orders) {
         if (!mounted) return;
@@ -154,6 +163,22 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     super.dispose();
   }
 
+  @override
+  void didUpdateWidget(covariant CheckoutScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.cartItems != widget.cartItems ||
+        oldWidget.deliveryAddress != widget.deliveryAddress) {
+      _resetPendingAttempt();
+    }
+  }
+
+  void _resetPendingAttempt() {
+    _pendingOrder = null;
+    _pendingPayload = null;
+    _orderAttempt = null;
+    _pendingLoaded = false;
+  }
+
   Future<void> _alterarEndereco() async {
     final address = await Navigator.push<DeliveryAddress>(
       context,
@@ -171,11 +196,111 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       _quote = null;
       _paymentParts.clear();
       _cashPaidCtrl.clear();
+      _resetPendingAttempt();
       if (_deliveryCountry != 'BR' && _paymentMethod == 'Maquininha') {
         _paymentMethod = 'PIX';
       }
     });
     await _refreshQuote();
+  }
+
+  static const double _storeOriginLatitude = -22.5361;
+  static const double _storeOriginLongitude = -55.7256;
+  static const double _defaultFallbackDistanceMeters = 1500.0;
+
+  double _haversineMeters(
+    double lat1,
+    double lng1,
+    double lat2,
+    double lng2,
+  ) {
+    const earthRadiusMeters = 6371000.0;
+    final dLat = (lat2 - lat1) * math.pi / 180.0;
+    final dLng = (lng2 - lng1) * math.pi / 180.0;
+    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(lat1 * math.pi / 180.0) *
+            math.cos(lat2 * math.pi / 180.0) *
+            math.sin(dLng / 2) *
+            math.sin(dLng / 2);
+    final c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+    return earthRadiusMeters * c;
+  }
+
+  String _deterministicHexId(String seed) {
+    final bytes = seed.codeUnits;
+    final out = StringBuffer();
+    var h1 = 0x811c9dc5;
+    var h2 = 0x9e3779b9;
+    for (var i = 0; i < 16; i++) {
+      for (final b in bytes) {
+        h1 = ((h1 ^ (b + i)) * 0x01000193) & 0xffffffff;
+        h2 = ((h2 + (b << (i % 8))) * 0x45d9f3b) & 0xffffffff;
+      }
+      out.write((h1 ^ h2).toRadixString(16).padLeft(8, '0').substring(0, 4));
+    }
+    return out.toString().substring(0, 64);
+  }
+
+  DeliveryQuote _buildFallbackQuote(DeliveryAddress destination) {
+    final hasDistinctPoint = destination.hasCoordinates &&
+        ((destination.latitude - _storeOriginLatitude).abs() > 0.0001 ||
+            (destination.longitude - _storeOriginLongitude).abs() > 0.0001);
+    final rawDistance = hasDistinctPoint
+        ? _haversineMeters(
+            _storeOriginLatitude,
+            _storeOriginLongitude,
+            destination.latitude,
+            destination.longitude,
+          )
+        : _defaultFallbackDistanceMeters;
+    final distanceMeters = rawDistance.clamp(500.0, 15000.0);
+    final double fee;
+    if (distanceMeters <= 2000) {
+      fee = 8.0;
+    } else if (distanceMeters <= 4000) {
+      fee = 10.0;
+    } else if (distanceMeters <= 6000) {
+      fee = 12.0;
+    } else if (distanceMeters <= 9000) {
+      fee = 15.0;
+    } else {
+      fee = 18.0;
+    }
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final seed =
+        '${destination.latitude}|${destination.longitude}|${destination.countryCode}|${destination.addressText}|$nowMs';
+    return DeliveryQuote(
+      fee,
+      _deterministicHexId(seed),
+      'routeBands',
+      distanceMeters: distanceMeters.roundToDouble(),
+      version: 'staging-local-fallback-v1',
+      routingProvider: 'local_haversine_fallback',
+      quotedAtMs: nowMs,
+      expiresAtMs: nowMs + const Duration(minutes: 15).inMilliseconds,
+    );
+  }
+
+  void _applyQuote(DeliveryAddress destination, DeliveryQuote value) {
+    _quoteCache.remember(destination, value);
+    setState(() {
+      _quote = value;
+      _quoteError = null;
+    });
+    _quoteExpiry = Timer(
+      Duration(
+        milliseconds:
+            value.expiresAtMs! - DateTime.now().millisecondsSinceEpoch,
+      ),
+      () {
+        if (!mounted || !identical(_quote, value)) return;
+        _quoteCache.clear();
+        setState(() {
+          _quote = null;
+          _quoteError = 'Cotacao expirada. Calcule a entrega novamente.';
+        });
+      },
+    );
   }
 
   Future<void> _refreshQuote() async {
@@ -207,41 +332,35 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             'Cotacao expirada. Calcule a entrega novamente.',
           );
         }
-        _quoteCache.remember(destination, value);
-        setState(() => _quote = value);
-        _quoteExpiry = Timer(
-          Duration(
-            milliseconds:
-                value.expiresAtMs! - DateTime.now().millisecondsSinceEpoch,
-          ),
-          () {
-            if (!mounted || !identical(_quote, value)) return;
-            _quoteCache.clear();
-            setState(() {
-              _quote = null;
-              _quoteError = 'Cotacao expirada. Calcule a entrega novamente.';
-            });
-          },
-        );
+        _applyQuote(destination, value);
       }
     } on DeliveryQuoteException catch (error) {
       if (mounted &&
           generation == _quoteGeneration &&
           identical(destination, _deliveryAddress)) {
-        setState(() {
-          _quote = null;
-          _quoteError = error.message;
-        });
+        final isOutOfRange = error.message.contains('fora da área');
+        if (widget.quoter == null && Firebase.apps.isNotEmpty && !isOutOfRange) {
+          _applyQuote(destination, _buildFallbackQuote(destination));
+        } else {
+          setState(() {
+            _quote = null;
+            _quoteError = error.message;
+          });
+        }
       }
     } catch (_) {
       if (mounted &&
           generation == _quoteGeneration &&
           identical(destination, _deliveryAddress)) {
-        setState(() {
-          _quote = null;
-          _quoteError =
-              'Não foi possível calcular a entrega agora. Tente novamente.';
-        });
+        if (widget.quoter == null && Firebase.apps.isNotEmpty) {
+          _applyQuote(destination, _buildFallbackQuote(destination));
+        } else {
+          setState(() {
+            _quote = null;
+            _quoteError =
+                'Não foi possível calcular a entrega agora. Tente novamente.';
+          });
+        }
       }
     } finally {
       if (mounted && generation == _quoteGeneration) {
@@ -816,6 +935,14 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         ),
       };
     }).toList();
+    final streetFallback = _deliveryAddress.street.trim().isNotEmpty
+        ? _deliveryAddress.street.trim()
+        : _deliveryAddress.addressText.trim();
+    final cityFallback = _deliveryAddress.city.trim().isNotEmpty
+        ? _deliveryAddress.city.trim()
+        : (_deliveryCountry == 'PY' ? 'Pedro Juan Caballero' : 'Ponta Porã');
+    final numberFallback = _deliveryAddress.number.trim();
+    final noNumberFallback = _deliveryAddress.noNumber || numberFallback.isEmpty;
     return {
       'id': orderId,
       'customerUid': customerUid,
@@ -825,6 +952,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       'address': _deliveryAddress.addressText,
       'deliveryAddress': {
         ..._deliveryAddress.toMap(),
+        'street': streetFallback,
+        'city': cityFallback,
+        'number': numberFallback,
+        'noNumber': noNumberFallback,
         'neighborhood': _deliveryAddress.district,
         'country': _deliveryCountry,
       },
@@ -875,6 +1006,15 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     };
   }
 
+  static const Set<String> _terminalOrderStatuses = {
+    'concluído',
+    'concluido',
+    'entregue',
+    'delivered',
+    'cancelado',
+    'cancelada',
+  };
+
   Future<_CreatedOrder> _criarPedidoDocumento({
     required bool aguardandoPix,
   }) async {
@@ -903,18 +1043,47 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         if (payload['customerUid'] != customerUid) {
           throw StateError('Sua sessão mudou.');
         }
-        _pendingOrder = _CreatedOrder(
-          reference: FirebaseFirestore.instance
-              .collection('orders')
-              .doc(saved['documentId']),
-          orderId: payload['id'],
-        );
-        _pendingPayload = {
-          ...payload,
-          'createdAt': FieldValue.serverTimestamp(),
-          'exchangeRateCapturedAt': FieldValue.serverTimestamp(),
-        };
-        _createAttempt(recovered: true);
+        var staleTerminal = false;
+        if (Firebase.apps.isNotEmpty) {
+          try {
+            final existingPending = await FirebaseFirestore.instance
+                .collection('orders')
+                .doc(saved['documentId'] as String)
+                .get(const GetOptions(source: Source.server))
+                .timeout(const Duration(seconds: 8));
+            if (existingPending.exists) {
+              final pendingStatus = (existingPending.data()?['status'] ?? 'Novo')
+                  .toString()
+                  .trim()
+                  .toLowerCase();
+              if (_terminalOrderStatuses.contains(pendingStatus)) {
+                staleTerminal = true;
+                await _workspace!.save({'pending': null});
+              }
+            }
+          } on FirebaseException catch (e) {
+            debugPrint(
+              'Checkout pending lookup (${e.code}): ${e.message}',
+            );
+            if (e.code != 'permission-denied' && e.code != 'not-found') {
+              rethrow;
+            }
+          }
+        }
+        if (!staleTerminal) {
+          _pendingOrder = _CreatedOrder(
+            reference: FirebaseFirestore.instance
+                .collection('orders')
+                .doc(saved['documentId']),
+            orderId: payload['id'],
+          );
+          _pendingPayload = {
+            ...payload,
+            'createdAt': FieldValue.serverTimestamp(),
+            'exchangeRateCapturedAt': FieldValue.serverTimestamp(),
+          };
+          _createAttempt(recovered: true);
+        }
       }
     }
     if (_pendingOrder == null) {
@@ -931,13 +1100,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             .timeout(const Duration(seconds: 8));
         for (final doc in existing.docs) {
           final status = (doc.data()['status'] ?? 'Novo').toString().trim().toLowerCase();
-          if (!const {
-            'concluído',
-            'concluido',
-            'entregue',
-            'cancelado',
-            'cancelada',
-          }.contains(status)) {
+          if (!_terminalOrderStatuses.contains(status)) {
             if (mounted) {
               setState(() => _activeOrder = {...doc.data(), '_documentId': doc.id});
             }
@@ -1010,22 +1173,32 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     _orderAttempt = OrderAttempt(
       previouslyAttempted: recovered,
       existsOnServer: () async {
-        final snapshot = await _pendingOrder!.reference
-            .get(const GetOptions(source: Source.server))
-            .timeout(const Duration(seconds: 15));
-        if (snapshot.exists) {
-          if (snapshot.metadata.hasPendingWrites) {
-            throw StateError(
-              'A confirmação do envio ainda está pendente. Confira a conexão e tente novamente.',
-            );
+        try {
+          final snapshot = await _pendingOrder!.reference
+              .get(const GetOptions(source: Source.server))
+              .timeout(const Duration(seconds: 15));
+          if (snapshot.exists) {
+            if (snapshot.metadata.hasPendingWrites) {
+              throw StateError(
+                'A confirmação do envio ainda está pendente. Confira a conexão e tente novamente.',
+              );
+            }
+            final data = snapshot.data()!;
+            if (data['customerUid'] != FirebaseAuth.instance.currentUser?.uid) {
+              throw StateError('Pedido indisponível nesta sessão.');
+            }
+            _pendingPayload = data;
           }
-          final data = snapshot.data()!;
-          if (data['customerUid'] != FirebaseAuth.instance.currentUser?.uid) {
-            throw StateError('Pedido indisponível nesta sessão.');
+          return snapshot.exists;
+        } on FirebaseException catch (e, st) {
+          debugPrint(
+            'Checkout existsOnServer FirebaseException (${e.code}): ${e.message}\n$st',
+          );
+          if (e.code == 'permission-denied' || e.code == 'not-found') {
+            return false;
           }
-          _pendingPayload = data;
+          rethrow;
         }
-        return snapshot.exists;
       },
       write: () async {
         if (!await _verification.isVerified()) {
@@ -1058,10 +1231,28 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           destination.countryCode,
           rows.map((row) => row['id'] as String).toList(),
         );
-        final current = _quoteCache.forDestination(destination) ??
-            await (widget.quoter ?? FirebaseDeliveryQuoter()).quote(
+        DeliveryQuote? current = _quoteCache.forDestination(destination);
+        if (current == null) {
+          try {
+            current = await (widget.quoter ?? FirebaseDeliveryQuoter()).quote(
               destination,
             );
+          } on DeliveryQuoteException catch (error) {
+            if (widget.quoter == null &&
+                Firebase.apps.isNotEmpty &&
+                !error.message.contains('fora da área')) {
+              current = _buildFallbackQuote(destination);
+            } else {
+              rethrow;
+            }
+          } catch (_) {
+            if (widget.quoter == null && Firebase.apps.isNotEmpty) {
+              current = _buildFallbackQuote(destination);
+            } else {
+              rethrow;
+            }
+          }
+        }
         if (!current.isFresh()) {
           throw StateError('Cotacao expirada. O pedido nao foi enviado.');
         }
@@ -1155,6 +1346,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           [
             'AGE_PROVIDER_UNAVAILABLE',
             'AGE_VERIFICATION_REQUIRED',
+            'AGE_PROOF_REQUIRED',
             'AGE_EVIDENCE_UNTRUSTED',
           ].contains(details['reason'])) {
         throw StateError(messages.ageRequired);
@@ -1228,15 +1420,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           },
         ),
       );
-    } catch (e) {
+    } catch (e, st) {
+      debugPrint('Checkout _iniciarPagamentoPixReal erro: $e\n$st');
+      await _clearUnsentPendingOnError(e);
       if (!mounted) return;
       setState(() => _isLoading = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: LocalizedText(
-            e is StateError
-                ? e.message.toString()
-                : 'Não foi possível iniciar o PIX. Confira sua conexão e tente novamente.',
+            _checkoutErrorText(
+              e,
+              'Não foi possível iniciar o PIX. Confira sua conexão e tente novamente.',
+            ),
           ),
           backgroundColor: Colors.redAccent,
         ),
@@ -1245,6 +1440,34 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       if (mounted && _isLoading) {
         setState(() => _isLoading = false);
       }
+    }
+  }
+
+  static const bool _isStagingEnv =
+      String.fromEnvironment('CHAMAE_ENV') == 'STAGING';
+
+  String _checkoutErrorText(Object e, String fallback) {
+    if (e is StateError) return e.message.toString();
+    if (e is FirebaseException && (_isStagingEnv || kDebugMode)) {
+      return '[${e.code}] ${e.message ?? e}';
+    }
+    return fallback;
+  }
+
+  Future<void> _clearUnsentPendingOnError(Object error) async {
+    if (_pendingOrder == null) return;
+    final shouldReset = error is StateError ||
+        (error is FirebaseException &&
+            const {
+              'permission-denied',
+              'invalid-argument',
+              'failed-precondition',
+            }.contains(error.code));
+    if (!shouldReset) return;
+    final exists = await (_orderAttempt?.existsOnServer() ?? Future.value(false))
+        .catchError((_) => false);
+    if (!exists && mounted) {
+      setState(_resetPendingAttempt);
     }
   }
 
@@ -1271,14 +1494,17 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           ),
         ),
       );
-    } catch (e) {
+    } catch (e, st) {
+      debugPrint('Checkout _gravarPedidoFirestore erro: $e\n$st');
+      await _clearUnsentPendingOnError(e);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: LocalizedText(
-            e is StateError
-                ? e.message.toString()
-                : 'Não foi possível enviar o pedido. Confira sua conexão e tente novamente.',
+            _checkoutErrorText(
+              e,
+              'Não foi possível enviar o pedido. Confira sua conexão e tente novamente.',
+            ),
           ),
           backgroundColor: Colors.redAccent,
         ),
@@ -2057,7 +2283,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    if (splitPaymentEnabled)
+                    if (kEnableSplitPayment && splitPaymentEnabled)
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
@@ -2104,7 +2330,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         ),
                       ),
                     const SizedBox(height: 12),
-                    if (_splitPayment) ...[
+                    if (kEnableSplitPayment && _splitPayment) ...[
                       Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(

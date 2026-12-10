@@ -19,10 +19,11 @@ Future<void> main() async {
 }
 
 Future<void> initializeCustomerSession() async {
-  if (const String.fromEnvironment('CHAMAE_ENV') == 'STAGING') {
+  const chamaeEnv = String.fromEnvironment('CHAMAE_ENV');
+  if (chamaeEnv == 'STAGING') {
     return initializeCustomerStagingSession();
   }
-  if (const String.fromEnvironment('CHAMAE_ENV').isNotEmpty) {
+  if (chamaeEnv.isNotEmpty && chamaeEnv != 'PRODUCTION') {
     throw StateError('CHAMAE_ENV_INVALID');
   }
   if (Firebase.apps.isEmpty) {

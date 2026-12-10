@@ -44,18 +44,29 @@ class _CartScreenState extends State<CartScreen> {
     widget.quoter ?? FirebaseDeliveryQuoter(),
   );
   Stream<List<Map<String, dynamic>>>? _activeOrdersStream;
+  bool _canQuote(DeliveryAddress? address) =>
+      address != null &&
+      address.confirmed &&
+      address.hasCoordinates &&
+      ['BR', 'PY'].contains(address.countryCode);
+
   @override
   void initState() {
     super.initState();
     _delivery.addListener(_deliveryChanged);
-    if (widget.destination != null) _delivery.refresh(widget.destination!);
-    _activeOrdersStream = widget.activeOrders ??
+    if (_canQuote(widget.destination)) {
+      _delivery.refresh(widget.destination!);
+    }
+    final rawOrders = widget.activeOrders ??
         (widget.quoter == null && Firebase.apps.isNotEmpty
             ? CustomerOrders(
                 auth: FirebaseAuth.instance,
                 firestore: FirebaseFirestore.instance,
               ).watchActiveOrders()
             : null);
+    _activeOrdersStream = rawOrders == null
+        ? null
+        : (rawOrders.isBroadcast ? rawOrders : rawOrders.asBroadcastStream());
   }
 
   void _deliveryChanged() {
@@ -66,7 +77,7 @@ class _CartScreenState extends State<CartScreen> {
   void didUpdateWidget(CartScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.destination != oldWidget.destination) {
-      if (widget.destination == null) {
+      if (!_canQuote(widget.destination)) {
         _delivery.clear();
       } else {
         _delivery.refresh(widget.destination!);

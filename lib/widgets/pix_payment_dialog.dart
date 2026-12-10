@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'pix_payment_presentation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../data/customer_orders.dart';
 import '../core/order_confirmation_policy.dart';
@@ -29,6 +30,8 @@ class PixPaymentDialog extends StatefulWidget {
 }
 
 class PixPaymentDialogState extends State<PixPaymentDialog> {
+  static const bool _isStagingEnv =
+      String.fromEnvironment('CHAMAE_ENV') == 'STAGING';
   Timer? _waitingTimer;
   StreamSubscription<Map<String, dynamic>?>? _subscription;
   String? _qrCode;
@@ -37,6 +40,7 @@ class PixPaymentDialogState extends State<PixPaymentDialog> {
   String _paymentStatus = 'Aguardando confirmação';
   bool _paymentApproved = false;
   bool _finishing = false;
+  bool _simulatingStaging = false;
   bool _confirmed = false;
   String? _authorizedCustomerUid;
   String? _errorMessage;
@@ -164,6 +168,36 @@ class PixPaymentDialogState extends State<PixPaymentDialog> {
     }
   }
 
+  Future<void> _simularPixStaging() async {
+    if (!_isStagingEnv || _simulatingStaging || _paymentApproved) return;
+    setState(() {
+      _simulatingStaging = true;
+      _errorMessage = null;
+    });
+    try {
+      await FirebaseFunctions.instanceFor(region: 'southamerica-east1')
+          .httpsCallable('chamaeSimularPixStaging')
+          .call<Map<String, dynamic>>({
+        'orderId': widget.orderReference.id,
+      });
+    } on FirebaseFunctionsException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage =
+            'Falha ao simular Pix (Staging): ${e.message ?? e.code}';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'Falha ao simular Pix (Staging): $e';
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _simulatingStaging = false);
+      }
+    }
+  }
+
   @override
   void dispose() {
     _waitingTimer?.cancel();
@@ -180,6 +214,9 @@ class PixPaymentDialogState extends State<PixPaymentDialog> {
         paymentStatus: _paymentStatus,
         paymentApproved: _paymentApproved,
         errorMessage: _errorMessage,
+        simulatingStaging: _simulatingStaging,
+        onSimulateStaging:
+            _isStagingEnv && !_paymentApproved ? _simularPixStaging : null,
         onRetry: () {
           setState(() => _errorMessage = null);
           _listen();

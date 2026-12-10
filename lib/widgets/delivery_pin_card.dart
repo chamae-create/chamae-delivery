@@ -147,10 +147,18 @@ class _DeliveryPinCardState extends State<DeliveryPinCard>
           _error =
               'Você já utilizou sua redefinição direta. Abra um chamado com o suporte para alterar o PIN novamente.';
         });
-      } else {
+      } else if (reset && e.code == 'failed-precondition') {
         setState(() {
           _error =
-              'PIN indisponível. Verifique sua conta e conclua pedidos em andamento antes de redefinir.';
+              'Conclua seus pedidos em andamento antes de redefinir o PIN.';
+        });
+      } else if (e.code == 'unauthenticated') {
+        setState(() {
+          _error = 'Confirme sua sessão novamente para visualizar o PIN.';
+        });
+      } else {
+        setState(() {
+          _error = 'PIN indisponível no momento. Tente novamente em instantes.';
         });
       }
     } catch (_) {

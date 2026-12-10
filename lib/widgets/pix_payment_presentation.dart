@@ -10,6 +10,8 @@ class PixPaymentPresentation extends StatelessWidget {
   final String createStatus, paymentStatus;
   final bool paymentApproved;
   final VoidCallback onRetry;
+  final VoidCallback? onSimulateStaging;
+  final bool simulatingStaging;
   const PixPaymentPresentation(
       {super.key,
       required this.totalBRL,
@@ -19,7 +21,9 @@ class PixPaymentPresentation extends StatelessWidget {
       required this.createStatus,
       required this.paymentStatus,
       required this.paymentApproved,
-      required this.onRetry});
+      required this.onRetry,
+      this.onSimulateStaging,
+      this.simulatingStaging = false});
   @override
   Widget build(BuildContext context) {
     final waitingForQr = !paymentApproved &&
@@ -288,6 +292,29 @@ class PixPaymentPresentation extends StatelessWidget {
         ),
       ),
       actions: [
+        if (const String.fromEnvironment('CHAMAE_ENV') == 'STAGING' &&
+            onSimulateStaging != null &&
+            !paymentApproved)
+          TextButton.icon(
+            key: const ValueKey('simulate-pix-staging'),
+            onPressed: simulatingStaging ? null : onSimulateStaging,
+            icon: simulatingStaging
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.bolt_rounded, size: 16),
+            label: Text(
+              simulatingStaging
+                  ? 'Confirmando Pix (Staging)...'
+                  : 'Simular confirmação Pix (Staging)',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
         if (errorMessage != null && createStatus != 'error')
           TextButton(onPressed: onRetry, child: const Text('Tentar novamente')),
         if (!paymentApproved)
