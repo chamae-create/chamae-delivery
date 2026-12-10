@@ -111,7 +111,7 @@ workflows:
         bundle_identifier: br.com.loumak.chamae
       vars:
         CHAMAE_ENV: PRODUCTION
-        APP_STORE_APPLE_ID: 6760829521
+        APP_STORE_APPLE_ID: 6845748941
     scripts:
       - name: Resolve locked Flutter dependencies
         script: flutter pub get --enforce-lockfile
