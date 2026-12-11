@@ -117,6 +117,21 @@ workflows:
         script: flutter pub get --enforce-lockfile
       - name: Analyze active code
         script: flutter analyze --no-pub --no-fatal-infos lib
+      - name: Inject Google Maps iOS API key
+        script: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, plistlib
+          from pathlib import Path
+          key = (os.environ.get("CHAMAE_MAPS_IOS_API_KEY") or os.environ.get("CHAMAE_MAPS_API_KEY") or "").strip()
+          if not key:
+              raise SystemExit("MISSING_CHAMAE_MAPS_IOS_API_KEY")
+          p = Path("ios/Runner/Info.plist")
+          info = plistlib.loads(p.read_bytes())
+          info["GMSApiKey"] = key
+          p.write_bytes(plistlib.dumps(info))
+          print("Injected GMSApiKey into ios/Runner/Info.plist (value omitted).")
+          PY
       - name: Prepare CocoaPods
         script: |
           set -euo pipefail
