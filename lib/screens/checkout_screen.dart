@@ -380,7 +380,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           generation == _quoteGeneration &&
           identical(destination, _deliveryAddress)) {
         final isOutOfRange = error.message.contains('fora da área');
-        if (widget.quoter == null && Firebase.apps.isNotEmpty && !isOutOfRange) {
+        if (widget.quoter == null &&
+            Firebase.apps.isNotEmpty &&
+            !isOutOfRange) {
           _applyQuote(destination, _buildFallbackQuote(destination));
         } else {
           setState(() {
@@ -1002,7 +1004,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         ? _deliveryAddress.city.trim()
         : (_deliveryCountry == 'PY' ? 'Pedro Juan Caballero' : 'Ponta Porã');
     final numberFallback = _deliveryAddress.number.trim();
-    final noNumberFallback = _deliveryAddress.noNumber || numberFallback.isEmpty;
+    final noNumberFallback =
+        _deliveryAddress.noNumber || numberFallback.isEmpty;
     final readable = _deliveryAddress.readableAddress.trim().isNotEmpty
         ? _deliveryAddress.readableAddress.trim()
         : _deliveryAddress.addressText.trim();
@@ -1118,10 +1121,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 .get(const GetOptions(source: Source.server))
                 .timeout(const Duration(seconds: 8));
             if (existingPending.exists) {
-              final pendingStatus = (existingPending.data()?['status'] ?? 'Novo')
-                  .toString()
-                  .trim()
-                  .toLowerCase();
+              final pendingStatus =
+                  (existingPending.data()?['status'] ?? 'Novo')
+                      .toString()
+                      .trim()
+                      .toLowerCase();
               if (_terminalOrderStatuses.contains(pendingStatus)) {
                 staleTerminal = true;
                 await _workspace!.save({'pending': null});
@@ -1165,10 +1169,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             .get()
             .timeout(const Duration(seconds: 8));
         for (final doc in existing.docs) {
-          final status = (doc.data()['status'] ?? 'Novo').toString().trim().toLowerCase();
+          final status =
+              (doc.data()['status'] ?? 'Novo').toString().trim().toLowerCase();
           if (!_terminalOrderStatuses.contains(status)) {
             if (mounted) {
-              setState(() => _activeOrder = {...doc.data(), '_documentId': doc.id});
+              setState(
+                  () => _activeOrder = {...doc.data(), '_documentId': doc.id});
             }
             throw StateError(
               'Você já possui um pedido em andamento. Acompanhe o pedido atual antes de fazer outro.',
@@ -1542,8 +1548,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               'failed-precondition',
             }.contains(error.code));
     if (!shouldReset) return;
-    final exists = await (_orderAttempt?.existsOnServer() ?? Future.value(false))
-        .catchError((_) => false);
+    final exists =
+        await (_orderAttempt?.existsOnServer() ?? Future.value(false))
+            .catchError((_) => false);
     if (!exists && mounted) {
       setState(_resetPendingAttempt);
     }
@@ -1610,14 +1617,88 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         fontWeight: total ? FontWeight.w700 : FontWeight.w500,
       ),
       valueStyle: TextStyle(
-        fontSize: isWaiting
-            ? (total ? 14 : 12.5)
-            : (total ? 18 : 13.5),
+        fontSize: isWaiting ? (total ? 14 : 12.5) : (total ? 18 : 13.5),
         color: total && !isWaiting ? AppColors.darkGold : AppColors.textMain,
-        fontWeight: total ? FontWeight.w800 : FontWeight.w700,
+        fontWeight: FontWeight.w700,
       ),
     );
   }
+
+  Widget _paymentButton(String method, {required int flex}) {
+    final selected = _paymentMethod == method;
+    return Expanded(
+      flex: flex,
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: InkWell(
+          onTap: () => setState(() {
+            _paymentMethod = method;
+            _selectedCurrency =
+                method == 'Dinheiro' ? widget.initialCurrency : 'BRL';
+            if (method == 'Dinheiro' && _selectedCurrency == 'BRL') {
+              _cashPaidCtrl.text = '0,00';
+            } else {
+              _cashPaidCtrl.clear();
+            }
+          }),
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            height: 42,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              gradient: selected ? CustomerVisual.gold : null,
+              color: selected ? null : AppColors.surfaceWhite,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppTheme.goldMid, width: 1),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  method == 'PIX'
+                      ? Icons.pix_rounded
+                      : method == 'Dinheiro'
+                          ? Icons.payments_outlined
+                          : Icons.credit_card_rounded,
+                  size: 16,
+                ),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    localizedLabel(context,
+                        method == 'Maquininha' ? 'Cartão na entrega' : method),
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: method == 'Maquininha' ? 12 : 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                if (selected && method == 'Dinheiro') ...[
+                  const SizedBox(width: 4),
+                  Container(
+                    width: 16,
+                    height: 16,
+                    decoration: const BoxDecoration(
+                      color: AppTheme.textDark,
+                      shape: BoxShape.circle,
+                    ),
+                    child:
+                        const Icon(Icons.check, size: 12, color: Colors.white),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _trackingRoute(Widget child) {
     final navigation = CommerceRouteNavigation.maybeOf(context);
     return navigation == null
@@ -1704,161 +1785,52 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                    CommercePageTitle(
-                      title: 'Finalizar Pedido',
-                      subtitle:
-                          'Confira seus dados e escolha a forma de pagamento.',
-                      onBack: () => Navigator.maybePop(context),
-                    ),
-                    if (!storeOpen)
-                      const Padding(
-                        padding: EdgeInsets.only(bottom: 12),
-                        child: LocalizedText(
-                          'O catálogo continua disponível. Os pedidos voltam às 08:00 (MS).',
-                        ),
-                      ),
-                    if (!_verified) ...[
-                      const LocalizedText(
-                        'Sua sessão precisa estar atualizada para comprar.',
-                      ),
-                      TextButton(
-                        onPressed: _verifyAccount,
-                        child: const LocalizedText('Atualizar sessão'),
-                      ),
-                    ],
-                    if (_quoting) const LinearProgressIndicator(),
-                    if (_quoteError != null)
-                      CustomerFeedback(
-                        title: _quoteError!,
-                        message:
-                            'Confira o endereço e tente calcular a entrega novamente.',
-                        icon: Icons.local_shipping_outlined,
-                        onRetry: _refreshQuote,
-                      ),
-                    Container(
-                      decoration: CustomerVisual.panel(),
-                      padding: const EdgeInsets.all(12),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              gradient: CustomerVisual.gold,
-                              borderRadius: BorderRadius.circular(14),
+                            CommercePageTitle(
+                              title: 'Finalizar Pedido',
+                              subtitle:
+                                  'Confira seus dados e escolha a forma de pagamento.',
+                              onBack: () => Navigator.maybePop(context),
                             ),
-                            child: const Icon(
-                              Icons.location_on_outlined,
-                              size: 25,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const LocalizedText(
-                                  'Endereço de entrega',
-                                  style: TextStyle(fontSize: 11),
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  _deliveryAddress.addressText.isNotEmpty
-                                      ? _deliveryAddress.addressText
-                                      : localizedLabel(
-                                          context,
-                                          'Endereço selecionado',
-                                        ),
-                                  style: const TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                                if (_deliveryAddress.complement
-                                    .trim()
-                                    .isNotEmpty)
-                                  Text(
-                                    _deliveryAddress.complement.trim(),
-                                    style: const TextStyle(fontSize: 11),
-                                  ),
-                                if (_deliveryCountry != null)
-                                  LocalizedText(
-                                    'Destino: ${_deliveryCountry == 'BR' ? 'Brasil' : 'Paraguai'}',
-                                    style: const TextStyle(
-                                      fontSize: 10,
-                                      color: AppColors.textSecondary,
-                                    ),
-                                  )
-                                else if (_deliveryAddress.countryCode != null)
-                                  const LocalizedText(
-                                    'Destino fora da área atendida',
-                                  )
-                                else
-                                  TextButton(
-                                    onPressed: _confirmCountry,
-                                    child: const LocalizedText(
-                                      'Confirmar país da entrega',
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: _alterarEndereco,
-                            child: const LocalizedText('Alterar'),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Container(
-                      decoration: CustomerVisual.panel(),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 11,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            children: [
-                              const Icon(
-                                Icons.shopping_cart_outlined,
-                                size: 19,
-                              ),
-                              const SizedBox(width: 6),
-                              const Expanded(
+                            if (!storeOpen)
+                              const Padding(
+                                padding: EdgeInsets.only(bottom: 12),
                                 child: LocalizedText(
-                                  'Seu pedido',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                                  'O catálogo continua disponível. Os pedidos voltam às 08:00 (MS).',
                                 ),
                               ),
-                              if (Navigator.canPop(context))
-                                TextButton(
-                                  style: TextButton.styleFrom(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                    ),
-                                    minimumSize: const Size(0, 30),
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                  onPressed: () => Navigator.pop(context),
-                                  child: const LocalizedText('Editar pedido'),
-                                ),
+                            if (!_verified) ...[
+                              const LocalizedText(
+                                'Sua sessão precisa estar atualizada para comprar.',
+                              ),
+                              TextButton(
+                                onPressed: _verifyAccount,
+                                child: const LocalizedText('Atualizar sessão'),
+                              ),
                             ],
-                          ),
-                          for (final item in widget.cartItems)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
+                            if (_quoting) const LinearProgressIndicator(),
+                            if (_quoteError != null)
+                              CustomerFeedback(
+                                title: _quoteError!,
+                                message:
+                                    'Confira o endereço e tente calcular a entrega novamente.',
+                                icon: Icons.local_shipping_outlined,
+                                onRetry: _refreshQuote,
+                              ),
+                            Container(
+                              decoration: CustomerVisual.panel(),
+                              padding: const EdgeInsets.all(12),
                               child: Row(
                                 children: [
-                                  SizedBox(
-                                    width: 44,
-                                    height: 44,
-                                    child: ProductImage(url: item.imageUrl),
+                                  Container(
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      gradient: CustomerVisual.gold,
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: const Icon(
+                                      Icons.location_on_outlined,
+                                      size: 25,
+                                    ),
                                   ),
                                   const SizedBox(width: 10),
                                   Expanded(
@@ -1866,744 +1838,853 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
+                                        const LocalizedText(
+                                          'Endereço de entrega',
+                                          style: TextStyle(fontSize: 11),
+                                        ),
+                                        const SizedBox(height: 3),
                                         Text(
-                                          item.name,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          semanticsLabel: item.name,
+                                          _deliveryAddress
+                                                  .addressText.isNotEmpty
+                                              ? _deliveryAddress.addressText
+                                              : localizedLabel(
+                                                  context,
+                                                  'Endereço selecionado',
+                                                ),
                                           style: const TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w600,
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w800,
                                           ),
                                         ),
-                                        Text(
-                                          '${item.quantity}x • R\$ ${item.price.toStringAsFixed(2).replaceAll('.', ',')} un',
-                                          style: const TextStyle(
-                                            fontSize: 11.5,
-                                            color: AppColors.textSecondary,
+                                        if (_deliveryAddress.complement
+                                            .trim()
+                                            .isNotEmpty)
+                                          Text(
+                                            _deliveryAddress.complement.trim(),
+                                            style:
+                                                const TextStyle(fontSize: 11),
                                           ),
-                                        ),
+                                        if (_deliveryCountry != null)
+                                          LocalizedText(
+                                            'Destino: ${_deliveryCountry == 'BR' ? 'Brasil' : 'Paraguai'}',
+                                            style: const TextStyle(
+                                              fontSize: 10,
+                                              color: AppColors.textSecondary,
+                                            ),
+                                          )
+                                        else if (_deliveryAddress.countryCode !=
+                                            null)
+                                          const LocalizedText(
+                                            'Destino fora da área atendida',
+                                          )
+                                        else
+                                          TextButton(
+                                            onPressed: _confirmCountry,
+                                            child: const LocalizedText(
+                                              'Confirmar país da entrega',
+                                            ),
+                                          ),
                                       ],
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
-                                  Flexible(
-                                    fit: FlexFit.tight,
-                                    child: Text(
-                                      'R\$ ${item.totalPrice.toStringAsFixed(2).replaceAll('.', ',')}',
-                                      textAlign: TextAlign.end,
-                                      style: const TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
+                                  TextButton(
+                                    onPressed: _alterarEndereco,
+                                    child: const LocalizedText('Alterar'),
                                   ),
                                 ],
                               ),
                             ),
-                        ],
-                      ),
-                    ),
-                    const CustomerSectionTitle(
-                      title: 'Forma de pagamento',
-                      icon: Icons.payments_outlined,
-                    ),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final methods = [
-                          'PIX',
-                          'Dinheiro',
-                          if (_deliveryCountry == 'BR') 'Maquininha',
-                        ];
-                        final columns = constraints.maxWidth < 330 ||
-                                MediaQuery.textScalerOf(context).scale(1) > 1.3
-                            ? 1
-                            : methods.length;
-                        return Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final method in methods)
-                              SizedBox(
-                                width:
-                                    (constraints.maxWidth - (columns - 1) * 8) /
-                                        columns,
-                                child: Semantics(
-                                  selected: _paymentMethod == method,
-                                  button: true,
-                                  child: InkWell(
-                                    onTap: () => setState(() {
-                                      _paymentMethod = method;
-                                      _selectedCurrency = method == 'Dinheiro'
-                                          ? widget.initialCurrency
-                                          : 'BRL';
-                                      if (method == 'Dinheiro' &&
-                                          _selectedCurrency == 'BRL') {
-                                        _cashPaidCtrl.text = '0,00';
-                                      } else {
-                                        _cashPaidCtrl.clear();
-                                      }
-                                    }),
-                                    borderRadius: BorderRadius.circular(14),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 10,
+                            const SizedBox(height: 10),
+                            Container(
+                              decoration: CustomerVisual.panel(),
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.shopping_cart_outlined,
+                                        size: 19,
                                       ),
-                                      decoration: BoxDecoration(
-                                        gradient: _paymentMethod == method
-                                            ? CustomerVisual.gold
-                                            : null,
-                                        color: _paymentMethod == method
-                                            ? null
-                                            : AppColors.surfaceWhite,
-                                        borderRadius: BorderRadius.circular(14),
-                                        border: Border.all(
-                                          color: _paymentMethod == method
-                                              ? AppTheme.primaryYellow
-                                              : AppColors.borderLight,
+                                      const SizedBox(width: 6),
+                                      const Expanded(
+                                        child: LocalizedText(
+                                          'Seu pedido',
+                                          style: TextStyle(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                         ),
                                       ),
-                                      child: Column(
+                                      if (Navigator.canPop(context))
+                                        TextButton(
+                                          style: TextButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                            ),
+                                            minimumSize: const Size(0, 30),
+                                            tapTargetSize: MaterialTapTargetSize
+                                                .shrinkWrap,
+                                          ),
+                                          onPressed: () =>
+                                              Navigator.pop(context),
+                                          child: const LocalizedText(
+                                              'Editar pedido'),
+                                        ),
+                                    ],
+                                  ),
+                                  for (final item in widget.cartItems)
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 4),
+                                      child: Row(
                                         children: [
-                                          Align(
-                                            alignment: Alignment.centerRight,
-                                            child: Icon(
-                                              _paymentMethod == method
-                                                  ? Icons.check_circle
-                                                  : Icons
-                                                      .radio_button_unchecked,
-                                              size: 15,
-                                              color: _paymentMethod == method
-                                                  ? AppTheme.textDark
-                                                  : AppColors.borderLight,
+                                          SizedBox(
+                                            width: 44,
+                                            height: 44,
+                                            child: ProductImage(
+                                                url: item.imageUrl),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  item.name,
+                                                  maxLines: 2,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  semanticsLabel: item.name,
+                                                  style: const TextStyle(
+                                                    fontSize: 13.5,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                                Text(
+                                                  '${item.quantity}x • R\$ ${item.price.toStringAsFixed(2).replaceAll('.', ',')} un',
+                                                  style: const TextStyle(
+                                                    fontSize: 11.5,
+                                                    color:
+                                                        AppColors.textSecondary,
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                           ),
-                                          Icon(
-                                            method == 'PIX'
-                                                ? Icons.pix_rounded
-                                                : method == 'Dinheiro'
-                                                    ? Icons.payments_outlined
-                                                    : Icons.credit_card_rounded,
-                                            size: 27,
-                                          ),
-                                          const SizedBox(height: 5),
-                                          LocalizedText(
-                                            method == 'Maquininha'
-                                                ? 'Cartão na entrega'
-                                                : method,
-                                            textAlign: TextAlign.center,
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w900,
+                                          const SizedBox(width: 8),
+                                          Flexible(
+                                            fit: FlexFit.tight,
+                                            child: Text(
+                                              'R\$ ${item.totalPrice.toStringAsFixed(2).replaceAll('.', ',')}',
+                                              textAlign: TextAlign.end,
+                                              style: const TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w700,
+                                              ),
                                             ),
                                           ),
                                         ],
                                       ),
                                     ),
-                                  ),
+                                ],
+                              ),
+                            ),
+                            const CustomerSectionTitle(
+                              title: 'Forma de pagamento',
+                              icon: Icons.payments_outlined,
+                            ),
+                            Row(
+                              children: [
+                                _paymentButton('PIX', flex: 26),
+                                const SizedBox(width: 8),
+                                _paymentButton('Dinheiro', flex: 34),
+                                if (_deliveryCountry == 'BR') ...[
+                                  const SizedBox(width: 8),
+                                  _paymentButton('Maquininha', flex: 40),
+                                ],
+                              ],
+                            ),
+                            if (!_splitPayment &&
+                                _paymentMethod == 'Dinheiro') ...[
+                              const SizedBox(height: 10),
+                              Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius:
+                                      BorderRadius.circular(AppRadius.md),
+                                  border: Border.all(
+                                      color: AppTheme.goldMid, width: 1),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const LocalizedText(
+                                      'Troco em Real',
+                                      style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w700),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    const LocalizedText(
+                                      'Troco para quanto?',
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          color: AppColors.textSecondary),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    TextField(
+                                      controller: _cashPaidCtrl,
+                                      style: const TextStyle(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.darkGold,
+                                      ),
+                                      focusNode: _cashPaidFocus,
+                                      keyboardType: _selectedCurrency == 'BRL'
+                                          ? TextInputType.number
+                                          : const TextInputType
+                                              .numberWithOptions(
+                                              decimal: true,
+                                            ),
+                                      textInputAction: TextInputAction.done,
+                                      onTapOutside: (_) => FocusManager
+                                          .instance.primaryFocus
+                                          ?.unfocus(),
+                                      onSubmitted: (_) => FocusManager
+                                          .instance.primaryFocus
+                                          ?.unfocus(),
+                                      inputFormatters: _selectedCurrency ==
+                                              'BRL'
+                                          ? const [_BrlCentavosInputFormatter()]
+                                          : [
+                                              FilteringTextInputFormatter.allow(
+                                                RegExp(r'[0-9,.]'),
+                                              ),
+                                            ],
+                                      onChanged: (_) => setState(() {}),
+                                      decoration: localizedDecoration(
+                                        context,
+                                        InputDecoration(
+                                          prefixText: '$_cashCurrencyPrefix ',
+                                          hintText: _selectedCurrency == 'PYG'
+                                              ? 'Ex.: 100000'
+                                              : '0,00',
+                                          filled: true,
+                                          fillColor: const Color(0xFFF5EFE2),
+                                          prefixStyle: const TextStyle(
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.darkGold,
+                                          ),
+                                          isDense: true,
+                                          contentPadding:
+                                              const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                            vertical: 11,
+                                          ),
+                                          border: OutlineInputBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                            borderSide: const BorderSide(
+                                                color: AppTheme.goldMid),
+                                          ),
+                                          enabledBorder: OutlineInputBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                            borderSide: const BorderSide(
+                                                color: AppTheme.goldMid),
+                                          ),
+                                          focusedBorder: OutlineInputBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                            borderSide: const BorderSide(
+                                                color: AppColors.darkGold),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    const LocalizedText(
+                                      'Inicie com R\$ 0,00 e digite o valor (as casas decimais atualizam ao digitar).',
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          color: AppColors.textSecondary),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    if (_cashPaidAmount == null)
+                                      const LocalizedText(
+                                        'Sem troco',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: AppColors.textSecondary,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      )
+                                    else if (!_cashAmountIsEnough)
+                                      const LocalizedText(
+                                        'O valor para troco deve ser maior ou igual ao total do pedido.',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.red,
+                                        ),
+                                      )
+                                    else if (_cashChangeBRL <= 0)
+                                      const LocalizedText(
+                                        'Sem troco',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: AppColors.textSecondary,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      )
+                                    else
+                                      LocalizedText(
+                                        'Troco a receber: R\$ ${_formatNumberBR(_cashChangeBRL, decimals: 2)}',
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.darkGold,
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ),
-                          ],
-                        );
-                      },
-                    ),
-                    if (!_splitPayment && _paymentMethod == 'Dinheiro') ...[
-                      const SizedBox(height: 10),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 11,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(AppRadius.md),
-                          border: Border.all(color: AppColors.borderLight),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            TextField(
-                              controller: _cashPaidCtrl,
-                              focusNode: _cashPaidFocus,
-                              keyboardType: _selectedCurrency == 'BRL'
-                                  ? TextInputType.number
-                                  : const TextInputType.numberWithOptions(
-                                      decimal: true,
-                                    ),
-                              textInputAction: TextInputAction.done,
-                              onTapOutside: (_) =>
-                                  FocusManager.instance.primaryFocus?.unfocus(),
-                              onSubmitted: (_) =>
-                                  FocusManager.instance.primaryFocus?.unfocus(),
-                              inputFormatters: _selectedCurrency == 'BRL'
-                                  ? const [_BrlCentavosInputFormatter()]
-                                  : [
-                                      FilteringTextInputFormatter.allow(
-                                        RegExp(r'[0-9,.]'),
+                            ],
+                            const SizedBox(height: 10),
+                            Container(
+                              decoration: CustomerVisual.panel(),
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  const Row(
+                                    children: [
+                                      Icon(Icons.person_outline, size: 18),
+                                      SizedBox(width: 6),
+                                      LocalizedText(
+                                        'Dados para entrega',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800,
+                                        ),
                                       ),
                                     ],
-                              onChanged: (_) => setState(() {}),
-                              decoration: localizedDecoration(
-                                context,
-                                InputDecoration(
-                                  prefixText: '$_cashCurrencyPrefix ',
-                                  hintText: _selectedCurrency == 'PYG'
-                                      ? 'Ex.: 100000'
-                                      : '0,00',
-                                  labelText: 'Troco para quanto?',
-                                  isDense: true,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 11,
                                   ),
-                                  border: const OutlineInputBorder(),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            if (_cashPaidAmount == null)
-                              const LocalizedText(
-                                'Sem troco',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: AppColors.textSecondary,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              )
-                            else if (!_cashAmountIsEnough)
-                              const LocalizedText(
-                                'O valor para troco deve ser maior ou igual ao total do pedido.',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.red,
-                                ),
-                              )
-                            else if (_cashChangeBRL <= 0)
-                              const LocalizedText(
-                                'Sem troco',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: AppColors.textSecondary,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              )
-                            else
-                              LocalizedText(
-                                'Troco a receber: R\$ ${_formatNumberBR(_cashChangeBRL, decimals: 2)}',
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.darkGold,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 10),
-                    Container(
-                      decoration: CustomerVisual.panel(),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 11,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          const Row(
-                            children: [
-                              Icon(Icons.person_outline, size: 18),
-                              SizedBox(width: 6),
-                              LocalizedText(
-                                'Dados para entrega',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          if (_nameCtrl.text.isNotEmpty && !_editName)
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    _nameCtrl.text.trim(),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                                TextButton(
-                                  style: TextButton.styleFrom(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                    ),
-                                    minimumSize: const Size(0, 32),
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                  onPressed: () =>
-                                      setState(() => _editName = true),
-                                  child: const LocalizedText('Editar'),
-                                ),
-                              ],
-                            )
-                          else
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: TextField(
-                                controller: _nameCtrl,
-                                textCapitalization: TextCapitalization.words,
-                                textInputAction: TextInputAction.next,
-                                decoration: localizedDecoration(
-                                  context,
-                                  InputDecoration(
-                                    labelText: 'Seu Nome *',
-                                    prefixIcon: const Icon(
-                                      Icons.person_outline_rounded,
-                                    ),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          if (_phoneCtrl.text.isNotEmpty && !_editPhone)
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    _formatDisplayPhone(_phoneCtrl.text),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                                TextButton(
-                                  style: TextButton.styleFrom(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                    ),
-                                    minimumSize: const Size(0, 32),
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                  onPressed: () =>
-                                      setState(() => _editPhone = true),
-                                  child: const LocalizedText('Editar'),
-                                ),
-                              ],
-                            )
-                          else
-                            TextField(
-                              controller: _phoneCtrl,
-                              keyboardType: TextInputType.phone,
-                              textInputAction: TextInputAction.done,
-                              inputFormatters: [
-                                FilteringTextInputFormatter.allow(
-                                  RegExp(r'[0-9+() -]'),
-                                ),
-                                LengthLimitingTextInputFormatter(20),
-                              ],
-                              decoration: localizedDecoration(
-                                context,
-                                InputDecoration(
-                                  labelText: 'Telefone / WhatsApp *',
-                                  prefixIcon: const Icon(
-                                    Icons.phone_outlined,
-                                  ),
-                                  filled: true,
-                                  fillColor: Colors.white,
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    if (_hasAlcoholicOrAgeRestrictedItems)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Container(
-                          decoration: CustomerVisual.panel(),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 10,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Row(
-                                children: [
-                                  Icon(
-                                    Icons.verified_user_outlined,
-                                    color: AppTheme.primaryYellow,
-                                    size: 18,
-                                  ),
-                                  SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      'Venda proibida para menores de 18 anos',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
+                                  const SizedBox(height: 8),
+                                  if (_nameCtrl.text.isNotEmpty && !_editName)
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            _nameCtrl.text.trim(),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                        TextButton(
+                                          style: TextButton.styleFrom(
+                                            foregroundColor: AppColors.darkGold,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                            ),
+                                            minimumSize: const Size(0, 32),
+                                            tapTargetSize: MaterialTapTargetSize
+                                                .shrinkWrap,
+                                          ),
+                                          onPressed: () =>
+                                              setState(() => _editName = true),
+                                          child: const LocalizedText('Editar'),
+                                        ),
+                                      ],
+                                    )
+                                  else
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 8),
+                                      child: TextField(
+                                        controller: _nameCtrl,
+                                        textCapitalization:
+                                            TextCapitalization.words,
+                                        textInputAction: TextInputAction.next,
+                                        decoration: localizedDecoration(
+                                          context,
+                                          InputDecoration(
+                                            labelText: 'Seu Nome *',
+                                            prefixIcon: const Icon(
+                                              Icons.person_outline_rounded,
+                                            ),
+                                            filled: true,
+                                            fillColor: Colors.white,
+                                            border: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                            ),
+                                          ),
+                                        ),
                                       ),
                                     ),
-                                  ),
+                                  if (_phoneCtrl.text.isNotEmpty && !_editPhone)
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            _formatDisplayPhone(
+                                                _phoneCtrl.text),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                        TextButton(
+                                          style: TextButton.styleFrom(
+                                            foregroundColor: AppColors.darkGold,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                            ),
+                                            minimumSize: const Size(0, 32),
+                                            tapTargetSize: MaterialTapTargetSize
+                                                .shrinkWrap,
+                                          ),
+                                          onPressed: () =>
+                                              setState(() => _editPhone = true),
+                                          child: const LocalizedText('Editar'),
+                                        ),
+                                      ],
+                                    )
+                                  else
+                                    TextField(
+                                      controller: _phoneCtrl,
+                                      keyboardType: TextInputType.phone,
+                                      textInputAction: TextInputAction.done,
+                                      inputFormatters: [
+                                        FilteringTextInputFormatter.allow(
+                                          RegExp(r'[0-9+() -]'),
+                                        ),
+                                        LengthLimitingTextInputFormatter(20),
+                                      ],
+                                      decoration: localizedDecoration(
+                                        context,
+                                        InputDecoration(
+                                          labelText: 'Telefone / WhatsApp *',
+                                          prefixIcon: const Icon(
+                                            Icons.phone_outlined,
+                                          ),
+                                          filled: true,
+                                          fillColor: Colors.white,
+                                          border: OutlineInputBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                 ],
-                              ),
-                              const SizedBox(height: 4),
-                              CheckboxListTile(
-                                dense: true,
-                                visualDensity: VisualDensity.compact,
-                                contentPadding: EdgeInsets.zero,
-                                controlAffinity:
-                                    ListTileControlAffinity.leading,
-                                value: _ageDeclarationAccepted,
-                                onChanged: (value) => setState(
-                                  () => _ageDeclarationAccepted =
-                                      value ?? false,
-                                ),
-                                title: const Text(
-                                  'Declaro ter 18 anos ou mais e apresentarei documento oficial com foto ao entregador',
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 12.5),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    Container(
-                      decoration: CustomerVisual.panel(),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 11,
-                      ),
-                      child: Column(
-                        children: [
-                          _summaryLine('Subtotal', _formatCurrency(_subtotal)),
-                          const SizedBox(height: 6),
-                          _summaryLine(
-                            'Taxa de Entrega',
-                            _quote == null
-                                ? 'Aguardando cotação'
-                                : _formatCurrency(_deliveryFee),
-                          ),
-                          if (_quoteUsable) ...[
-                            const SizedBox(height: 4),
-                            DeliveryRouteDetails(
-                              quote: _quote!,
-                              countryCode: _deliveryCountry,
-                            ),
-                          ],
-                          const SizedBox(height: 6),
-                          _summaryLine(
-                            'Taxa de serviço',
-                            '+ ${_formatCurrency(_customerFee)}',
-                          ),
-                          const Divider(height: 16),
-                          _summaryLine(
-                            'TOTAL',
-                            _quote == null
-                                ? 'Aguardando entrega'
-                                : _formatCurrency(_totalFinal),
-                            total: true,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    if (kEnableSplitPayment && splitPaymentEnabled)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFE0E0E0)),
-                        ),
-                        child: Row(
-                          children: [
-                            const Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  LocalizedText(
-                                    'Dividir pagamento',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w900,
-                                    ),
-                                  ),
-                                  LocalizedText(
-                                    'Somente dinheiro • até 3 partes',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: Colors.black54,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Switch(
-                              value: _splitPayment,
-                              onChanged: (value) {
-                                setState(() {
-                                  _splitPayment = value;
-                                  if (!value) _paymentParts.clear();
-                                });
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                    const SizedBox(height: 12),
-                    if (kEnableSplitPayment && _splitPayment) ...[
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(AppRadius.md),
-                          border: Border.all(color: const Color(0xFFE0E0E0)),
-                        ),
-                        child: Column(
-                          children: [
-                            for (var i = 0; i < _paymentParts.length; i++)
-                              ListTile(
-                                dense: true,
-                                contentPadding: EdgeInsets.zero,
-                                title: LocalizedText(
-                                  _partLabel(_paymentParts[i]),
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                                trailing: IconButton(
-                                  icon: const Icon(Icons.close, size: 18),
-                                  onPressed: () =>
-                                      setState(() => _paymentParts.removeAt(i)),
-                                ),
-                              ),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: LocalizedText(
-                                    'Restante: R\$ ${_formatNumberBR(_splitRemainingBRL, decimals: 2)}',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w900,
-                                    ),
-                                  ),
-                                ),
-                                TextButton.icon(
-                                  onPressed: _paymentParts.length < 3 &&
-                                          _splitRemainingBRL > .005
-                                      ? _addPaymentPart
-                                      : null,
-                                  icon: const Icon(Icons.add),
-                                  label: const LocalizedText('Adicionar'),
-                                ),
-                              ],
-                            ),
-                            if (_splitOverpaymentBRL > 0 &&
-                                !_splitHasNonCashOverpayment) ...[
-                              const SizedBox(height: 6),
-                              Align(
-                                alignment: Alignment.centerLeft,
-                                child: LocalizedText(
-                                  'Troco em Real: R\$ ${_formatNumberBR(_splitCashChangeBRL, decimals: 2)}',
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w900,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    if (_deliveryCountry == 'PY')
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Text(
-                          Localizations.localeOf(context).languageCode == 'es'
-                              ? 'La entrega en Paraguay espera la autorización comercial y aduanera. No se creará un pedido.'
-                              : 'A entrega no Paraguai aguarda autorização comercial e aduaneira. Nenhum pedido será criado.',
-                          style: const TextStyle(color: AppColors.error),
-                        ),
-                      ),
-                    if (_activeOrder != null)
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        padding: const EdgeInsets.all(14),
-                        decoration: CustomerVisual.panel(),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Row(
-                              children: [
-                                const Icon(
-                                  Icons.info_outline_rounded,
-                                  color: AppColors.darkGold,
-                                  size: 20,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: LocalizedText(
-                                    'Você já possui um pedido ativo (${_activeOrder!['id'] ?? _activeOrder!['_documentId'] ?? ''}).',
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            const LocalizedText(
-                              'Aguarde a conclusão ou acompanhe seu pedido atual antes de finalizar um novo.',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: AppColors.textSecondary,
                               ),
                             ),
                             const SizedBox(height: 10),
-                            GoldPrimaryButton(
-                              label: 'Acompanhar pedido ativo',
-                              icon: Icons.delivery_dining_rounded,
-                              onPressed: () {
-                                final docId =
-                                    _activeOrder!['_documentId']?.toString();
-                                final friendlyId = _activeOrder!['id']
-                                            ?.toString()
-                                            .trim()
-                                            .isNotEmpty ==
-                                        true
-                                    ? _activeOrder!['id'].toString().trim()
-                                    : (docId ?? '');
-                                if (friendlyId.isEmpty && docId == null) return;
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => TrackingScreen(
-                                      orderId: friendlyId.isNotEmpty
-                                          ? friendlyId
-                                          : docId!,
-                                      documentId: docId,
-                                    ),
+                            if (_hasAlcoholicOrAgeRestrictedItems)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: Container(
+                                  decoration: CustomerVisual.panel(),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
                                   ),
-                                );
-                              },
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Row(
+                                        children: [
+                                          Icon(
+                                            Icons.warning_amber_rounded,
+                                            color: AppColors.darkGold,
+                                            size: 18,
+                                          ),
+                                          SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              'Venda proibida para menores de 18 anos',
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 4),
+                                      CheckboxListTile(
+                                        activeColor: AppColors.darkGold,
+                                        checkColor: Colors.white,
+                                        side: const BorderSide(
+                                            color: AppColors.darkGold),
+                                        dense: true,
+                                        visualDensity: VisualDensity.compact,
+                                        contentPadding: EdgeInsets.zero,
+                                        controlAffinity:
+                                            ListTileControlAffinity.leading,
+                                        value: _ageDeclarationAccepted,
+                                        onChanged: (value) => setState(
+                                          () => _ageDeclarationAccepted =
+                                              value ?? false,
+                                        ),
+                                        title: const Text(
+                                          'Declaro ter 18 anos ou mais e apresentarei documento oficial com foto ao entregador',
+                                          style: TextStyle(fontSize: 12.5),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              child: Column(
+                                children: [
+                                  _summaryLine(
+                                      'Subtotal', _formatCurrency(_subtotal)),
+                                  const SizedBox(height: 6),
+                                  _summaryLine(
+                                    'Taxa de Entrega',
+                                    _quote == null
+                                        ? 'Aguardando cotação'
+                                        : _formatCurrency(_deliveryFee),
+                                  ),
+                                  if (_quoteUsable) ...[
+                                    const SizedBox(height: 4),
+                                    DeliveryRouteDetails(
+                                      quote: _quote!,
+                                      countryCode: _deliveryCountry,
+                                    ),
+                                  ],
+                                  const SizedBox(height: 6),
+                                  _summaryLine(
+                                    'Taxa de serviço',
+                                    '+ ${_formatCurrency(_customerFee)}',
+                                  ),
+                                  const Divider(height: 16),
+                                  _summaryLine(
+                                    'TOTAL',
+                                    _quote == null
+                                        ? 'Aguardando entrega'
+                                        : _formatCurrency(_totalFinal),
+                                    total: true,
+                                  ),
+                                ],
+                              ),
                             ),
-                          ],
-                        ),
-                      ),
-                    GoldPrimaryButton(
-                      label: 'Finalizar pedido',
-                      icon: Icons.check_circle_outline,
-                      onPressed: _activeOrder != null ||
-                              _quoting ||
-                              !_quoteUsable ||
-                              !storeOpen ||
-                              _deliveryCountry == 'PY' ||
-                              (_hasAlcoholicOrAgeRestrictedItems &&
-                                  !_ageDeclarationAccepted)
-                          ? null
-                          : () {
-                              if (!_validarDadosCliente()) return;
-                              if (_splitPayment) {
-                                if (_paymentParts.length < 2) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: LocalizedText(
-                                        'Adicione pelo menos 2 partes do pagamento.',
+                            const SizedBox(height: 12),
+                            if (kEnableSplitPayment && splitPaymentEnabled)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                      color: const Color(0xFFE0E0E0)),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          LocalizedText(
+                                            'Dividir pagamento',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w900,
+                                            ),
+                                          ),
+                                          LocalizedText(
+                                            'Somente dinheiro • até 3 partes',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              color: Colors.black54,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                  );
-                                  return;
-                                }
-                                if (_splitPaidBRL + 0.005 < _totalFinal) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: LocalizedText(
-                                        'Ainda existe valor restante no pagamento.',
+                                    Switch(
+                                      value: _splitPayment,
+                                      onChanged: (value) {
+                                        setState(() {
+                                          _splitPayment = value;
+                                          if (!value) _paymentParts.clear();
+                                        });
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            const SizedBox(height: 12),
+                            if (kEnableSplitPayment && _splitPayment) ...[
+                              Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius:
+                                      BorderRadius.circular(AppRadius.md),
+                                  border: Border.all(
+                                      color: const Color(0xFFE0E0E0)),
+                                ),
+                                child: Column(
+                                  children: [
+                                    for (var i = 0;
+                                        i < _paymentParts.length;
+                                        i++)
+                                      ListTile(
+                                        dense: true,
+                                        contentPadding: EdgeInsets.zero,
+                                        title: LocalizedText(
+                                          _partLabel(_paymentParts[i]),
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        trailing: IconButton(
+                                          icon:
+                                              const Icon(Icons.close, size: 18),
+                                          onPressed: () => setState(
+                                              () => _paymentParts.removeAt(i)),
+                                        ),
+                                      ),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: LocalizedText(
+                                            'Restante: R\$ ${_formatNumberBR(_splitRemainingBRL, decimals: 2)}',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w900,
+                                            ),
+                                          ),
+                                        ),
+                                        TextButton.icon(
+                                          onPressed: _paymentParts.length < 3 &&
+                                                  _splitRemainingBRL > .005
+                                              ? _addPaymentPart
+                                              : null,
+                                          icon: const Icon(Icons.add),
+                                          label:
+                                              const LocalizedText('Adicionar'),
+                                        ),
+                                      ],
+                                    ),
+                                    if (_splitOverpaymentBRL > 0 &&
+                                        !_splitHasNonCashOverpayment) ...[
+                                      const SizedBox(height: 6),
+                                      Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: LocalizedText(
+                                          'Troco em Real: R\$ ${_formatNumberBR(_splitCashChangeBRL, decimals: 2)}',
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                            if (_deliveryCountry == 'PY')
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: Text(
+                                  Localizations.localeOf(context)
+                                              .languageCode ==
+                                          'es'
+                                      ? 'La entrega en Paraguay espera la autorización comercial y aduanera. No se creará un pedido.'
+                                      : 'A entrega no Paraguai aguarda autorização comercial e aduaneira. Nenhum pedido será criado.',
+                                  style:
+                                      const TextStyle(color: AppColors.error),
+                                ),
+                              ),
+                            if (_activeOrder != null)
+                              Container(
+                                margin: const EdgeInsets.only(bottom: 12),
+                                padding: const EdgeInsets.all(14),
+                                decoration: CustomerVisual.panel(),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        const Icon(
+                                          Icons.info_outline_rounded,
+                                          color: AppColors.darkGold,
+                                          size: 20,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: LocalizedText(
+                                            'Você já possui um pedido ativo (${_activeOrder!['id'] ?? _activeOrder!['_documentId'] ?? ''}).',
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    const LocalizedText(
+                                      'Aguarde a conclusão ou acompanhe seu pedido atual antes de finalizar um novo.',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: AppColors.textSecondary,
                                       ),
                                     ),
-                                  );
-                                  return;
-                                }
-                                if (_splitHasNonCashOverpayment) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: LocalizedText(
-                                        'PIX e maquininha não podem gerar troco. Ajuste os valores.',
-                                      ),
+                                    const SizedBox(height: 10),
+                                    GoldPrimaryButton(
+                                      label: 'Acompanhar pedido ativo',
+                                      icon: Icons.delivery_dining_rounded,
+                                      onPressed: () {
+                                        final docId =
+                                            _activeOrder!['_documentId']
+                                                ?.toString();
+                                        final friendlyId = _activeOrder!['id']
+                                                    ?.toString()
+                                                    .trim()
+                                                    .isNotEmpty ==
+                                                true
+                                            ? _activeOrder!['id']
+                                                .toString()
+                                                .trim()
+                                            : (docId ?? '');
+                                        if (friendlyId.isEmpty && docId == null) {
+                                          return;
+                                        }
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (_) => TrackingScreen(
+                                              orderId: friendlyId.isNotEmpty
+                                                  ? friendlyId
+                                                  : docId!,
+                                              documentId: docId,
+                                            ),
+                                          ),
+                                        );
+                                      },
                                     ),
-                                  );
-                                  return;
-                                }
-                              }
-                              if (!_splitPayment &&
-                                  _paymentMethod == 'Dinheiro') {
-                                if (_cashPaidAmount != null &&
-                                    !_cashAmountIsEnough) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: LocalizedText(
-                                        'O valor para troco deve ser maior ou igual ao total do pedido.',
-                                      ),
-                                    ),
-                                  );
-                                  return;
-                                }
-                              }
-                              if (_splitPayment) {
-                                final hasInvalidPart = _paymentParts.any(
-                                  (part) => part['method'] != 'Dinheiro',
-                                );
-                                if (hasInvalidPart) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: LocalizedText(
-                                        'Pagamento dividido aceita somente dinheiro.',
-                                      ),
-                                    ),
-                                  );
-                                  return;
-                                }
-                                _gravarPedidoFirestore();
-                              } else if (_paymentMethod == 'PIX') {
-                                _iniciarPagamentoPixReal();
-                              } else {
-                                _gravarPedidoFirestore();
-                              }
-                            },
-                    ),
-                    const CommerceTrustStrip(),
+                                  ],
+                                ),
+                              ),
+                            GoldPrimaryButton(
+                              label: 'Finalizar pedido',
+                              icon: Icons.check_circle_outline,
+                              onPressed: _activeOrder != null ||
+                                      _quoting ||
+                                      !_quoteUsable ||
+                                      !storeOpen ||
+                                      _deliveryCountry == 'PY' ||
+                                      (_hasAlcoholicOrAgeRestrictedItems &&
+                                          !_ageDeclarationAccepted)
+                                  ? null
+                                  : () {
+                                      if (!_validarDadosCliente()) return;
+                                      if (_splitPayment) {
+                                        if (_paymentParts.length < 2) {
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            const SnackBar(
+                                              content: LocalizedText(
+                                                'Adicione pelo menos 2 partes do pagamento.',
+                                              ),
+                                            ),
+                                          );
+                                          return;
+                                        }
+                                        if (_splitPaidBRL + 0.005 <
+                                            _totalFinal) {
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            const SnackBar(
+                                              content: LocalizedText(
+                                                'Ainda existe valor restante no pagamento.',
+                                              ),
+                                            ),
+                                          );
+                                          return;
+                                        }
+                                        if (_splitHasNonCashOverpayment) {
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            const SnackBar(
+                                              content: LocalizedText(
+                                                'PIX e maquininha não podem gerar troco. Ajuste os valores.',
+                                              ),
+                                            ),
+                                          );
+                                          return;
+                                        }
+                                      }
+                                      if (!_splitPayment &&
+                                          _paymentMethod == 'Dinheiro') {
+                                        if (_cashPaidAmount != null &&
+                                            !_cashAmountIsEnough) {
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            const SnackBar(
+                                              content: LocalizedText(
+                                                'O valor para troco deve ser maior ou igual ao total do pedido.',
+                                              ),
+                                            ),
+                                          );
+                                          return;
+                                        }
+                                      }
+                                      if (_splitPayment) {
+                                        final hasInvalidPart =
+                                            _paymentParts.any(
+                                          (part) =>
+                                              part['method'] != 'Dinheiro',
+                                        );
+                                        if (hasInvalidPart) {
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            const SnackBar(
+                                              content: LocalizedText(
+                                                'Pagamento dividido aceita somente dinheiro.',
+                                              ),
+                                            ),
+                                          );
+                                          return;
+                                        }
+                                        _gravarPedidoFirestore();
+                                      } else if (_paymentMethod == 'PIX') {
+                                        _iniciarPagamentoPixReal();
+                                      } else {
+                                        _gravarPedidoFirestore();
+                                      }
+                                    },
+                            ),
+                            const CommerceTrustStrip(),
                           ],
                         ),
                       ),
