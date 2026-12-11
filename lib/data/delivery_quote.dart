@@ -145,14 +145,22 @@ class FirebaseDeliveryQuoter implements DeliveryQuoter {
       throw const DeliveryQuoteException(
           'Este endereço está fora da área de entrega disponível no momento.');
     }
-    final distanceMeters = rawDistance.clamp(500.0, 14500.0);
+    final distanceMeters = rawDistance.clamp(0.0, 14500.0);
     final double fee;
-    if (distanceMeters <= 2000) {
+    if (distanceMeters <= 1000) {
+      fee = 7.0;
+    } else if (distanceMeters <= 1500) {
       fee = 8.0;
-    } else if (distanceMeters <= 4000) {
+    } else if (distanceMeters <= 2000) {
+      fee = 9.0;
+    } else if (distanceMeters <= 2500) {
       fee = 10.0;
-    } else if (distanceMeters <= 6000) {
+    } else if (distanceMeters <= 3000) {
+      fee = 11.0;
+    } else if (distanceMeters <= 3500) {
       fee = 12.0;
+    } else if (distanceMeters <= 6000) {
+      fee = 13.0;
     } else if (distanceMeters <= 9000) {
       fee = 15.0;
     } else {

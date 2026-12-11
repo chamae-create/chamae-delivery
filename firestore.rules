@@ -56,6 +56,7 @@ service cloud.firestore {
     function isOperations() { return hasRole('operations_admin') || isSuperadmin(); }
     function isCatalogAdmin() { return hasRole('catalog_admin') || isSuperadmin(); }
     function isFinance() { return hasRole('finance') || isSuperadmin(); }
+    function isCourierReviewer() { return hasRole('courier_admin') || isSuperadmin(); }
 
     function ownsOrder(data) {
       return request.auth != null && data.get('customerUid', '') == request.auth.uid;
@@ -140,6 +141,7 @@ service cloud.firestore {
         && (!exists(/databases/$(database)/documents/customerActiveOrders/$(request.auth.uid))
           || get(/databases/$(database)/documents/customerActiveOrders/$(request.auth.uid)).data.get('active', false) != true
           || get(/databases/$(database)/documents/customerActiveOrders/$(request.auth.uid)).data.get('orderId', '') == documentId
+          || !exists(/databases/$(database)/documents/orders/$(get(/databases/$(database)/documents/customerActiveOrders/$(request.auth.uid)).data.get('orderId', '')))
           || get(/databases/$(database)/documents/orders/$(get(/databases/$(database)/documents/customerActiveOrders/$(request.auth.uid)).data.get('orderId', ''))).data.get('status', 'Novo') in ['Concluído', 'Concluido', 'Entregue', 'delivered', 'Cancelado', 'Cancelada'])
         && confirmedDestination(data)
         && verifiedCustomerIdentity()
@@ -246,11 +248,14 @@ service cloud.firestore {
       allow list, write: if false;
     }
     match /courierApprovalAudit/{id} {
-      allow read: if isSuperadmin() && !isCourierAccount();
+      allow read: if isCourierReviewer() && !isCourierAccount();
       allow write: if false;
     }
     match /courierPolicies/{id} {
-      allow read: if true;
+      allow get: if id == 'current'
+        && resource.data.get('published', false) == true
+        && resource.data.get('draft', true) == false;
+      allow list: if false;
       allow write: if false;
     }
     match /courierPolicyAcceptances/{uid} { allow read, write: if false; }
@@ -292,7 +297,8 @@ service cloud.firestore {
       allow read: if isCatalogAdmin()
         || (resource.data.get('commercialBlocked', false) != true
           && !(resource.data.get('category', '') in ['Tabacaria', 'Head Shop']));
-      allow write: if isCatalogAdmin();
+      // Presentation changes require the audited callable; ERP fields are server-only.
+      allow write: if false;
     }
 
     match /orderFinancials/{document=**} {
@@ -305,7 +311,7 @@ service cloud.firestore {
     }
 
     match /couriers/{courierId} {
-      allow read: if isOperations() && !isCourierAccount();
+      allow read: if (isOperations() || isCourierReviewer()) && !isCourierAccount();
       allow write: if false;
     }
 
