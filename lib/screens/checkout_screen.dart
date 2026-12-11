@@ -36,6 +36,39 @@ import '../data/customer_verification.dart';
 
 const bool kEnableSplitPayment = false;
 
+class _BrlCentavosInputFormatter extends TextInputFormatter {
+  const _BrlCentavosInputFormatter();
+
+  static String formatCentavos(int centavos) {
+    final safe = centavos < 0 ? 0 : centavos;
+    final reais = safe ~/ 100;
+    final cents = (safe % 100).toString().padLeft(2, '0');
+    final digits = reais.toString();
+    final buf = StringBuffer();
+    for (var i = 0; i < digits.length; i++) {
+      if (i > 0 && (digits.length - i) % 3 == 0) buf.write('.');
+      buf.write(digits[i]);
+    }
+    return '$buf,$cents';
+  }
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final digitsOnly = newValue.text.replaceAll(RegExp(r'\D'), '');
+    final clipped =
+        digitsOnly.length > 9 ? digitsOnly.substring(0, 9) : digitsOnly;
+    final centavos = int.tryParse(clipped) ?? 0;
+    final formatted = formatCentavos(centavos);
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
+}
+
 class _CreatedOrder {
   final DocumentReference<Map<String, dynamic>> reference;
   final String orderId;
@@ -529,6 +562,25 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     }
   }
 
+  String _formatDisplayPhone(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    final digits = trimmed.replaceAll(RegExp(r'\D'), '');
+    if (digits.startsWith('55') && digits.length >= 12 && digits.length <= 13) {
+      final ddd = digits.substring(2, 4);
+      final rest = digits.substring(4);
+      final split = rest.length == 9 ? 5 : 4;
+      return '+55 ($ddd) ${rest.substring(0, split)}-${rest.substring(split)}';
+    }
+    if (digits.length == 10 || digits.length == 11) {
+      final ddd = digits.substring(0, 2);
+      final rest = digits.substring(2);
+      final split = rest.length == 9 ? 5 : 4;
+      return '+55 ($ddd) ${rest.substring(0, split)}-${rest.substring(split)}';
+    }
+    return trimmed;
+  }
+
   double _partToBRL(String currency, double amount) {
     switch (currency) {
       case 'PYG':
@@ -943,20 +995,25 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         : (_deliveryCountry == 'PY' ? 'Pedro Juan Caballero' : 'Ponta Porã');
     final numberFallback = _deliveryAddress.number.trim();
     final noNumberFallback = _deliveryAddress.noNumber || numberFallback.isEmpty;
+    final readable = _deliveryAddress.readableAddress.trim().isNotEmpty
+        ? _deliveryAddress.readableAddress.trim()
+        : _deliveryAddress.addressText.trim();
     return {
       'id': orderId,
       'customerUid': customerUid,
       'customerFlowVersion': 2,
       'customerName': _nameCtrl.text.trim(),
       'customerPhone': _phoneCtrl.text.trim(),
-      'address': _deliveryAddress.addressText,
+      'address': readable,
       'deliveryAddress': {
         ..._deliveryAddress.toMap(),
+        'addressText': readable,
         'street': streetFallback,
         'city': cityFallback,
         'number': numberFallback,
         'noNumber': noNumberFallback,
         'neighborhood': _deliveryAddress.district,
+        'countryCode': _deliveryCountry,
         'country': _deliveryCountry,
       },
       'deliveryLocation': _deliveryAddress.geoPoint,
@@ -1448,8 +1505,20 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   String _checkoutErrorText(Object e, String fallback) {
     if (e is StateError) return e.message.toString();
-    if (e is FirebaseException && (_isStagingEnv || kDebugMode)) {
-      return '[${e.code}] ${e.message ?? e}';
+    if (e is TimeoutException) {
+      return 'Tempo esgotado ao enviar o pedido. Confira sua conexão e tente novamente.';
+    }
+    if (e is FirebaseException) {
+      if (_isStagingEnv || kDebugMode) {
+        return '[${e.code}] ${e.message ?? e}';
+      }
+      if (e.code == 'permission-denied') {
+        return 'Permissão recusada ao enviar o pedido (${e.code}). Confira seus dados e o horário da loja.';
+      }
+      if (e.code == 'failed-precondition') {
+        return 'Não foi possível validar o pedido (${e.code}). Atualize os dados e tente novamente.';
+      }
+      return '$fallback (${e.code})';
     }
     return fallback;
   }
@@ -1477,7 +1546,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     try {
       final created = await _criarPedidoDocumento(aguardandoPix: false);
       if (_pendingPayload?['pixRequested'] != true) {
-        if (await _workspace!.completeOrder(created.reference.id)) {
+        var cleared = false;
+        try {
+          cleared = await _workspace!.completeOrder(created.reference.id);
+        } catch (e, st) {
+          debugPrint('Checkout completeOrder non-fatal error: $e\n$st');
+        }
+        if (cleared) {
           _notifyOrderConfirmed();
         }
       }
@@ -1626,55 +1701,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           'Confira seus dados e escolha a forma de pagamento.',
                       onBack: () => Navigator.maybePop(context),
                     ),
-                    if (_hasAlcoholicOrAgeRestrictedItems)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Container(
-                          decoration: CustomerVisual.panel(),
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  const Icon(
-                                    Icons.verified_user_outlined,
-                                    color: AppTheme.primaryYellow,
-                                    size: 20,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      'Venda proibida para menores de 18 anos',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleSmall
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              CheckboxListTile(
-                                contentPadding: EdgeInsets.zero,
-                                controlAffinity:
-                                    ListTileControlAffinity.leading,
-                                value: _ageDeclarationAccepted,
-                                onChanged: (value) => setState(
-                                  () => _ageDeclarationAccepted =
-                                      value ?? false,
-                                ),
-                                title: const Text(
-                                  'Declaro ter 18 anos ou mais e apresentarei documento oficial com foto ao entregador',
-                                  style: TextStyle(fontSize: 13.5),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
                     if (!storeOpen)
                       const Padding(
                         padding: EdgeInsets.only(bottom: 12),
@@ -1891,7 +1917,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                       _selectedCurrency = method == 'Dinheiro'
                                           ? widget.initialCurrency
                                           : 'BRL';
-                                      _cashPaidCtrl.clear();
+                                      if (method == 'Dinheiro' &&
+                                          _selectedCurrency == 'BRL') {
+                                        _cashPaidCtrl.text = '0,00';
+                                      } else {
+                                        _cashPaidCtrl.clear();
+                                      }
                                     }),
                                     borderRadius: BorderRadius.circular(14),
                                     child: Container(
@@ -2060,7 +2091,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const LocalizedText(
-                              'Troco',
+                              'Troco em Real',
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w900,
@@ -2068,7 +2099,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             ),
                             const SizedBox(height: 4),
                             LocalizedText(
-                              'Com quanto você vai pagar em $_selectedCurrency?',
+                              _selectedCurrency == 'BRL'
+                                  ? 'Troco para quanto?'
+                                  : 'Com quanto você vai pagar em $_selectedCurrency?',
                               style: const TextStyle(
                                 fontSize: 11,
                                 color: Colors.black54,
@@ -2078,20 +2111,23 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             TextField(
                               controller: _cashPaidCtrl,
                               focusNode: _cashPaidFocus,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                decimal: true,
-                              ),
+                              keyboardType: _selectedCurrency == 'BRL'
+                                  ? TextInputType.number
+                                  : const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
                               textInputAction: TextInputAction.done,
                               onTapOutside: (_) =>
                                   FocusManager.instance.primaryFocus?.unfocus(),
                               onSubmitted: (_) =>
                                   FocusManager.instance.primaryFocus?.unfocus(),
-                              inputFormatters: [
-                                FilteringTextInputFormatter.allow(
-                                  RegExp(r'[0-9,.]'),
-                                ),
-                              ],
+                              inputFormatters: _selectedCurrency == 'BRL'
+                                  ? const [_BrlCentavosInputFormatter()]
+                                  : [
+                                      FilteringTextInputFormatter.allow(
+                                        RegExp(r'[0-9,.]'),
+                                      ),
+                                    ],
                               onChanged: (_) => setState(() {}),
                               decoration: localizedDecoration(
                                 context,
@@ -2099,7 +2135,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                   prefixText: '$_cashCurrencyPrefix ',
                                   hintText: _selectedCurrency == 'PYG'
                                       ? 'Ex.: 100000'
-                                      : 'Ex.: 100,00',
+                                      : '0,00',
                                   labelText: 'Valor que será entregue',
                                   border: const OutlineInputBorder(),
                                 ),
@@ -2119,7 +2155,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                 ),
                                 child: !_cashAmountIsEnough
                                     ? const LocalizedText(
-                                        'Valor insuficiente para este pedido.',
+                                        'O valor para troco deve ser maior ou igual ao total do pedido.',
                                         style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w800,
@@ -2137,7 +2173,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             ],
                             const SizedBox(height: 7),
                             const LocalizedText(
-                              'O troco será entregue sempre em Real (R\$).',
+                              'Inicie com R\$ 0,00 e digite o valor (as casas decimais atualizam ao digitar). O troco será entregue sempre em Real (R\$).',
                               style: TextStyle(
                                 fontSize: 10,
                                 color: Colors.black54,
@@ -2150,38 +2186,60 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     ],
                     Container(
                       decoration: CustomerVisual.panel(),
-                      child: Material(
-                        type: MaterialType.transparency,
-                        child: ExpansionTile(
-                          shape: const Border(),
-                          collapsedShape: const Border(),
-                          title: const LocalizedText(
-                            'Dados para entrega',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          leading: const Icon(Icons.person_outline),
-                          initiallyExpanded:
-                              _nameCtrl.text.isEmpty || _phoneCtrl.text.isEmpty,
-                          childrenPadding: const EdgeInsets.all(12),
-                          children: [
-                            if (_nameCtrl.text.isNotEmpty && !_editName)
-                              ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(_nameCtrl.text),
-                                subtitle: const LocalizedText(
-                                  'Nome para a entrega',
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Row(
+                            children: [
+                              Icon(Icons.person_outline, size: 18),
+                              SizedBox(width: 6),
+                              LocalizedText(
+                                'Dados para entrega',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
                                 ),
-                                trailing: TextButton(
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          if (_nameCtrl.text.isNotEmpty && !_editName)
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    _nameCtrl.text.trim(),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                TextButton(
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                    ),
+                                    minimumSize: const Size(0, 32),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
                                   onPressed: () =>
                                       setState(() => _editName = true),
-                                  child: const LocalizedText('Editar nome'),
+                                  child: const LocalizedText('Editar'),
                                 ),
-                              )
-                            else
-                              TextField(
+                              ],
+                            )
+                          else
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: TextField(
                                 controller: _nameCtrl,
                                 textCapitalization: TextCapitalization.words,
                                 textInputAction: TextInputAction.next,
@@ -2200,52 +2258,115 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                   ),
                                 ),
                               ),
-                            const SizedBox(height: 8),
-                            if (_phoneCtrl.text.isNotEmpty && !_editPhone)
-                              ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(_phoneCtrl.text),
-                                subtitle: const LocalizedText(
-                                  'Contato para a entrega',
+                            ),
+                          if (_phoneCtrl.text.isNotEmpty && !_editPhone)
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    _formatDisplayPhone(_phoneCtrl.text),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
                                 ),
-                                trailing: TextButton(
+                                TextButton(
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                    ),
+                                    minimumSize: const Size(0, 32),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
                                   onPressed: () =>
                                       setState(() => _editPhone = true),
-                                  child: const LocalizedText('Editar contato'),
+                                  child: const LocalizedText('Editar'),
                                 ),
-                              )
-                            else
-                              TextField(
-                                controller: _phoneCtrl,
-                                keyboardType: TextInputType.phone,
-                                textInputAction: TextInputAction.done,
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.allow(
-                                    RegExp(r'[0-9+() -]'),
+                              ],
+                            )
+                          else
+                            TextField(
+                              controller: _phoneCtrl,
+                              keyboardType: TextInputType.phone,
+                              textInputAction: TextInputAction.done,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.allow(
+                                  RegExp(r'[0-9+() -]'),
+                                ),
+                                LengthLimitingTextInputFormatter(20),
+                              ],
+                              decoration: localizedDecoration(
+                                context,
+                                InputDecoration(
+                                  labelText: 'Telefone / WhatsApp *',
+                                  prefixIcon: const Icon(
+                                    Icons.phone_outlined,
                                   ),
-                                  LengthLimitingTextInputFormatter(20),
-                                ],
-                                decoration: localizedDecoration(
-                                  context,
-                                  InputDecoration(
-                                    labelText: 'Telefone / WhatsApp *',
-                                    prefixIcon: const Icon(
-                                      Icons.phone_outlined,
-                                    ),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
+                                  filled: true,
+                                  fillColor: Colors.white,
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(12),
                                   ),
                                 ),
                               ),
-                            const SizedBox(height: 14),
-                          ],
-                        ),
+                            ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 10),
+                    if (_hasAlcoholicOrAgeRestrictedItems)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Container(
+                          decoration: CustomerVisual.panel(),
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.verified_user_outlined,
+                                    color: AppTheme.primaryYellow,
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Venda proibida para menores de 18 anos',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleSmall
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              CheckboxListTile(
+                                contentPadding: EdgeInsets.zero,
+                                controlAffinity:
+                                    ListTileControlAffinity.leading,
+                                value: _ageDeclarationAccepted,
+                                onChanged: (value) => setState(
+                                  () => _ageDeclarationAccepted =
+                                      value ?? false,
+                                ),
+                                title: const Text(
+                                  'Declaro ter 18 anos ou mais e apresentarei documento oficial com foto ao entregador',
+                                  style: TextStyle(fontSize: 13.5),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     Container(
                       decoration: CustomerVisual.panel(),
                       padding: const EdgeInsets.all(14),
@@ -2536,7 +2657,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     const SnackBar(
                                       content: LocalizedText(
-                                        'O valor informado é menor que o total do pedido.',
+                                        'O valor para troco deve ser maior ou igual ao total do pedido.',
                                       ),
                                     ),
                                   );
