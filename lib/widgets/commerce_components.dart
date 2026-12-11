@@ -734,9 +734,8 @@ class _ConvenienceCampaignState extends State<ConvenienceCampaign> {
     final es = Localizations.localeOf(context).languageCode == 'es';
     return Column(
       children: [
-        SizedBox(
-          width: double.infinity,
-          height: widget.compact ? 148 : 190,
+        AspectRatio(
+          aspectRatio: 2752 / 1536,
           child: Listener(
             onPointerDown: (_) => _pauseAutoPlay(),
             onPointerUp: (_) => _resumeAutoPlay(),

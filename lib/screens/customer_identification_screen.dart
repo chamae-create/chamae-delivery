@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -180,8 +181,13 @@ class _IdentificationState extends State<CustomerIdentificationScreen> {
       UserSession.whatsapp = e164;
       document.clear();
       if (mounted) widget.onComplete();
-    } catch (_) {
-      if (mounted) setState(() => error = l.identitySaveFailed);
+    } catch (e, st) {
+      debugPrint('Identity save failed: $e\n$st');
+      if (mounted) {
+        setState(() => error = kDebugMode
+            ? '${l.identitySaveFailed} ($e)'
+            : l.identitySaveFailed);
+      }
     } finally {
       document.clear();
       if (mounted) setState(() => busy = false);
