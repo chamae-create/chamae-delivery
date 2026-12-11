@@ -734,20 +734,26 @@ class _ConvenienceCampaignState extends State<ConvenienceCampaign> {
     final es = Localizations.localeOf(context).languageCode == 'es';
     return Column(
       children: [
-        AspectRatio(
-          aspectRatio: 2752 / 1536,
-          child: Listener(
-            onPointerDown: (_) => _pauseAutoPlay(),
-            onPointerUp: (_) => _resumeAutoPlay(),
-            onPointerCancel: (_) => _resumeAutoPlay(),
-            child: PageView(
-              key: const ValueKey('premium-campaign-carousel'),
-              controller: pages,
-              onPageChanged: (value) => setState(() => selected = value),
-              children: [
-                _slide('assets/images/banners/home_hero_pitstop_v8.jpg'),
-                _slide('assets/images/banners/home_hero_kaipi_fruit.jpg'),
-              ],
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: AspectRatio(
+              aspectRatio: 2752 / 1536,
+              child: Listener(
+                onPointerDown: (_) => _pauseAutoPlay(),
+                onPointerUp: (_) => _resumeAutoPlay(),
+                onPointerCancel: (_) => _resumeAutoPlay(),
+                child: PageView(
+                  key: const ValueKey('premium-campaign-carousel'),
+                  controller: pages,
+                  onPageChanged: (value) => setState(() => selected = value),
+                  children: [
+                    _slide('assets/images/banners/home_hero_pitstop_v8.jpg'),
+                    _slide('assets/images/banners/home_hero_kaipi_fruit.jpg'),
+                  ],
+                ),
+              ),
             ),
           ),
         ),

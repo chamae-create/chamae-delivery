@@ -15,15 +15,31 @@ Future<GeocodedAddress> reverseGeocode(double lat, double lng) async {
       .timeout(const Duration(seconds: 12));
   if (places.isEmpty) return const GeocodedAddress('', null);
   final p = places.first;
+  final street = (p.thoroughfare?.trim().isNotEmpty == true
+          ? p.thoroughfare
+          : p.street)
+      ?.trim() ??
+      '';
+  final number = p.subThoroughfare?.trim() ?? '';
+  final district = p.subLocality?.trim() ?? '';
+  final city = (p.locality?.trim().isNotEmpty == true
+          ? p.locality
+          : p.subAdministrativeArea)
+      ?.trim() ??
+      '';
+  final streetPart = [street, number].where((s) => s.isNotEmpty).join(', ');
+  final readable = streetPart.isNotEmpty
+      ? (district.isNotEmpty ? '$streetPart - $district' : streetPart)
+      : [p.street, p.subLocality, p.locality, p.administrativeArea]
+          .whereType<String>()
+          .where((s) => s.trim().isNotEmpty)
+          .join(', ');
   return GeocodedAddress(
-    [p.street, p.subLocality, p.locality, p.administrativeArea]
-        .whereType<String>()
-        .where((s) => s.trim().isNotEmpty)
-        .join(', '),
+    readable,
     p.isoCountryCode?.toUpperCase(),
-    street: p.thoroughfare ?? '',
-    number: p.subThoroughfare ?? '',
-    district: p.subLocality ?? '',
-    city: p.locality ?? '',
+    street: street,
+    number: number,
+    district: district,
+    city: city,
   );
 }

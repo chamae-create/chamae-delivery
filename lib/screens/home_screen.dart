@@ -736,7 +736,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
   }
 
   Widget _buildHeader() => CommerceHeader(
-        address: _deliveryAddress?.addressText,
+        address: _deliveryAddress?.readableAddress,
         onAddress: _selectDeliveryLocation,
         onSearch: _openSearch,
         onCart: _openCart,
@@ -1406,7 +1406,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
       );
 
   Widget _commerceRoute(Widget child) => CommerceRouteNavigation(
-        address: _deliveryAddress?.addressText,
+        address: _deliveryAddress?.readableAddress,
         cartCount: _totalItemsCount,
         onSearch: () {
           Navigator.of(context).popUntil((route) => route.isFirst);

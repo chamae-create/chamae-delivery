@@ -256,7 +256,9 @@ class _AddressDestinationScreenState extends State<AddressDestinationScreen> {
                 child: ListTile(
                     title: const LocalizedText('Reutilizar último destino'),
                     subtitle: LocalizedText(
-                        (_data['lastAddress']['addressText'] ?? '').toString()),
+                        DeliveryAddress.fromMap(
+                          Map<String, dynamic>.from(_data['lastAddress']),
+                        ).readableAddress),
                     onTap: () => _useSaved(_data['lastAddress']))),
           for (final saved
               in (_data['addresses'] as List? ?? []).whereType<Map>())
@@ -472,12 +474,12 @@ class _AddressReviewScreenState extends State<AddressReviewScreen> {
                                 reference: _reference.text.trim(),
                                 label: _label,
                                 confirmed: true,
-                                addressText: [
-                                  _street.text.trim(),
-                                  _noNumber ? 's/n' : _number.text.trim(),
-                                  _district.text.trim(),
-                                  _city.text.trim()
-                                ].where((s) => s.isNotEmpty).join(', ')));
+                                addressText: DeliveryAddress.formatReadableParts(
+                                    street: _street.text.trim(),
+                                    number: _number.text.trim(),
+                                    district: _district.text.trim(),
+                                    city: _city.text.trim(),
+                                    noNumber: _noNumber)));
                       },
                 child: const LocalizedText('Confirmar destino')),
           ])));

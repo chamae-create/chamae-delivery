@@ -1,5 +1,7 @@
 import '../l10n/customer_localizations.dart';
 import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../data/customer_location.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
@@ -266,6 +268,17 @@ class _AddressMapScreenState extends State<AddressMapScreen> {
     _scheduleAddressUpdate(_selectedLocation);
   }
 
+  void _onMapTap(LatLng pos) {
+    if (!mounted) return;
+    _addressDebounce?.cancel();
+    setState(() {
+      _selectedLocation = pos;
+      _loadingAddress = true;
+      _countryCode = null;
+    });
+    unawaited(_moveCameraTo(pos));
+  }
+
   void _scheduleAddressUpdate(LatLng location) {
     _addressDebounce?.cancel();
 
@@ -468,6 +481,7 @@ class _AddressMapScreenState extends State<AddressMapScreen> {
                   onCameraMoveStarted: _onCameraMoveStarted,
                   onCameraMove: _onCameraMove,
                   onCameraIdle: _onCameraIdle,
+                  onTap: _onMapTap,
                   mapType: MapType.normal,
                   myLocationEnabled: false,
                   myLocationButtonEnabled: false,
@@ -476,13 +490,19 @@ class _AddressMapScreenState extends State<AddressMapScreen> {
                   rotateGesturesEnabled: true,
                   scrollGesturesEnabled: true,
                   zoomGesturesEnabled: true,
-                  tiltGesturesEnabled: true,
+                  tiltGesturesEnabled: false,
                   buildingsEnabled: true,
                   trafficEnabled: false,
                   mapToolbarEnabled: false,
+                  gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+                    Factory<OneSequenceGestureRecognizer>(
+                      () => EagerGestureRecognizer(),
+                    ),
+                  },
                 ),
                 // Pino fixo no centro.
                 IgnorePointer(
+                  ignoring: true,
                   child: AnimatedContainer(
                     duration: const Duration(
                       milliseconds: 120,

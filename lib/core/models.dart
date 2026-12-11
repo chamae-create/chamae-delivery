@@ -173,23 +173,73 @@ class DeliveryAddress {
   factory DeliveryAddress.fromMap(
     Map<String, dynamic> data,
   ) {
+    final street = (data['street'] ?? '').toString();
+    final number = (data['number'] ?? '').toString();
+    final district = (data['district'] ?? '').toString();
+    final city = (data['city'] ?? '').toString();
+    final noNumber = data['noNumber'] == true;
+    final rawText = (data['addressText'] ?? '').toString();
+    final resolvedText =
+        rawText.trim().startsWith('Ponto selecionado (') && street.trim().isNotEmpty
+            ? formatReadableParts(
+                street: street,
+                number: number,
+                district: district,
+                city: city,
+                noNumber: noNumber,
+              )
+            : rawText;
     return DeliveryAddress(
       latitude: ((data['latitude'] ?? 0) as num).toDouble(),
       longitude: ((data['longitude'] ?? 0) as num).toDouble(),
-      addressText: (data['addressText'] ?? '').toString(),
+      addressText: resolvedText,
       complement: (data['complement'] ?? '').toString(),
       reference: (data['reference'] ?? '').toString(),
       countryCode: data['countryCode'] as String?,
-      street: (data['street'] ?? '').toString(),
-      number: (data['number'] ?? '').toString(),
-      district: (data['district'] ?? '').toString(),
-      city: (data['city'] ?? '').toString(),
+      street: street,
+      number: number,
+      district: district,
+      city: city,
       label: (data['label'] ?? 'Outro').toString(),
-      noNumber: data['noNumber'] == true,
+      noNumber: noNumber,
       confirmed: data['confirmed'] == true,
       createdAtMs: (data['createdAtMs'] as num?)?.toInt(),
       updatedAtMs: (data['updatedAtMs'] as num?)?.toInt(),
     );
+  }
+
+  static String formatReadableParts({
+    required String street,
+    String number = '',
+    String district = '',
+    String city = '',
+    bool noNumber = false,
+  }) {
+    final s = street.trim();
+    final n = noNumber ? 's/n' : number.trim();
+    final d = district.trim();
+    final c = city.trim();
+    if (s.isNotEmpty) {
+      final head = n.isNotEmpty ? '$s, $n' : s;
+      return d.isNotEmpty ? '$head - $d' : head;
+    }
+    return [d, c].where((part) => part.isNotEmpty).join(' - ');
+  }
+
+  String get readableAddress {
+    final formatted = formatReadableParts(
+      street: street,
+      number: number,
+      district: district,
+      city: city,
+      noNumber: noNumber,
+    );
+    if (formatted.isNotEmpty) return formatted;
+    final trimmed = addressText.trim();
+    if (trimmed.isNotEmpty && !trimmed.startsWith('Ponto selecionado (')) {
+      return trimmed;
+    }
+    return trimmed;
   }
 
   GeoPoint get geoPoint => GeoPoint(
