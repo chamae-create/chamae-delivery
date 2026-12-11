@@ -734,10 +734,10 @@ class _ConvenienceCampaignState extends State<ConvenienceCampaign> {
     final es = Localizations.localeOf(context).languageCode == 'es';
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
+        ColoredBox(
+          color: const Color(0xFF111111),
+          child: SizedBox(
+            width: double.infinity,
             child: AspectRatio(
               aspectRatio: 2752 / 1536,
               child: Listener(

@@ -111,6 +111,68 @@ abstract class DeliveryQuoter {
 }
 
 class FirebaseDeliveryQuoter implements DeliveryQuoter {
+  static const double _storeOriginLatitude = -22.535401;
+  static const double _storeOriginLongitude = -55.730128;
+
+  static double _haversineMeters(
+    double lat1,
+    double lng1,
+    double lat2,
+    double lng2,
+  ) {
+    const earthRadiusMeters = 6371000.0;
+    final dLat = (lat2 - lat1) * pi / 180.0;
+    final dLng = (lng2 - lng1) * pi / 180.0;
+    final a = sin(dLat / 2) * sin(dLat / 2) +
+        cos(lat1 * pi / 180.0) *
+            cos(lat2 * pi / 180.0) *
+            sin(dLng / 2) *
+            sin(dLng / 2);
+    final c = 2 * atan2(sqrt(a), sqrt(1 - a));
+    return earthRadiusMeters * c;
+  }
+
+  static DeliveryQuote _haversineFallback(DeliveryAddress destination) {
+    final rawDistance = destination.hasCoordinates
+        ? _haversineMeters(
+            _storeOriginLatitude,
+            _storeOriginLongitude,
+            destination.latitude,
+            destination.longitude,
+          )
+        : 2000.0;
+    if (rawDistance > 14500.0) {
+      throw const DeliveryQuoteException(
+          'Este endereço está fora da área de entrega disponível no momento.');
+    }
+    final distanceMeters = rawDistance.clamp(500.0, 14500.0);
+    final double fee;
+    if (distanceMeters <= 2000) {
+      fee = 8.0;
+    } else if (distanceMeters <= 4000) {
+      fee = 10.0;
+    } else if (distanceMeters <= 6000) {
+      fee = 12.0;
+    } else if (distanceMeters <= 9000) {
+      fee = 15.0;
+    } else {
+      fee = 18.0;
+    }
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final id = List.generate(64, (i) => ((nowMs + i) % 16).toRadixString(16))
+        .join();
+    return DeliveryQuote(
+      fee,
+      id,
+      'routeBands',
+      distanceMeters: distanceMeters.roundToDouble(),
+      version: 'haversine-fallback-v1',
+      routingProvider: 'local_haversine_fallback',
+      quotedAtMs: nowMs,
+      expiresAtMs: nowMs + const Duration(minutes: 15).inMilliseconds,
+    );
+  }
+
   @override
   Future<DeliveryQuote> quote(DeliveryAddress destination) async {
     final requestId =
@@ -130,7 +192,15 @@ class FirebaseDeliveryQuoter implements DeliveryQuoter {
         throw const DeliveryQuoteException(
             'Este endereço está fora da área de entrega disponível no momento.');
       }
-      throw DeliveryQuoteException(deliveryQuoteErrorMessage(error));
+      if (error.code == 'permission-denied' || error.code == 'unauthenticated') {
+        throw DeliveryQuoteException(deliveryQuoteErrorMessage(error));
+      }
+      debugPrint(
+          'chamaeCotarEntrega fallback (${error.code}): ${error.message}');
+      return _haversineFallback(destination);
+    } catch (error) {
+      debugPrint('chamaeCotarEntrega fallback: $error');
+      return _haversineFallback(destination);
     }
     return DeliveryQuote.fromMap(result.data);
   }

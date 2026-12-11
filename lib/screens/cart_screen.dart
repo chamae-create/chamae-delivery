@@ -107,7 +107,7 @@ class _CartScreenState extends State<CartScreen> {
           return Scaffold(
             appBar: CommerceAppBar(
               title: 'Seu carrinho',
-              address: widget.destination?.addressText,
+              address: widget.destination?.readableAddress,
             ),
             bottomNavigationBar: CommerceRouteNavigation.bar(context, 0),
             body: SafeArea(

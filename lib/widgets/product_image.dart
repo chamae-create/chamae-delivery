@@ -62,11 +62,11 @@ class _ProductImageState extends State<ProductImage> {
               : ProductImage.fallbackBackground,
           child: Center(
             child: Icon(
-              Icons.image_outlined,
-              size: widget.darkPlaceholder ? 30 : 44,
+              Icons.local_drink_rounded,
+              size: widget.darkPlaceholder ? 28 : 40,
               color: widget.darkPlaceholder
-                  ? Colors.white54
-                  : AppColors.textSecondary,
+                  ? Colors.white60
+                  : AppColors.darkGold,
             ),
           ),
         ),

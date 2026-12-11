@@ -280,11 +280,13 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     });
     try {
       await _auth?.signIn(provider);
-    } catch (_) {
+    } catch (e, st) {
+      debugPrint('Account link failed (${provider.name}): $e\n$st');
       if (mounted) {
         setState(
-          () => _error =
-              'Não foi possível vincular essa identidade. Use uma conta que ainda não esteja vinculada a outro perfil.',
+          () => _error = e is CustomerAuthFailure
+              ? e.message
+              : 'Não foi possível vincular essa identidade. Use uma conta que ainda não esteja vinculada a outro perfil.',
         );
       }
     } finally {
