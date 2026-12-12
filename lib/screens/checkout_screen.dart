@@ -1113,6 +1113,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           throw StateError('Sua sessão mudou.');
         }
         var staleTerminal = false;
+        var existsOnServer = false;
         if (Firebase.apps.isNotEmpty) {
           try {
             final existingPending = await FirebaseFirestore.instance
@@ -1120,6 +1121,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 .doc(saved['documentId'] as String)
                 .get(const GetOptions(source: Source.server))
                 .timeout(const Duration(seconds: 8));
+            existsOnServer = existingPending.exists;
             if (existingPending.exists) {
               final pendingStatus =
                   (existingPending.data()?['status'] ?? 'Novo')
@@ -1139,6 +1141,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               rethrow;
             }
           }
+        }
+        final savedFee = (payload['deliveryFee'] as num?)?.toDouble();
+        if (!staleTerminal &&
+            !existsOnServer &&
+            _quote != null &&
+            savedFee != null &&
+            savedFee != _quote!.fee) {
+          debugPrint(
+            'Checkout discarding stale pending proposal: quoteInicial=$savedFee (quoteId=${payload['deliveryQuoteId']}), quoteRecalculado=${_quote!.fee} (quoteId=${_quote!.id})',
+          );
+          staleTerminal = true;
+          await _workspace!.save({'pending': null});
         }
         if (!staleTerminal) {
           _pendingOrder = _CreatedOrder(
@@ -1198,16 +1212,27 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         },
       });
       final previousFee = reviewedDeliveryFee;
+      final previousQuoteId = _quote?.id;
+      final initialAddress = _deliveryAddress;
       await _refreshQuote();
       if (_quote == null) {
         throw StateError(
           'Não foi possível calcular a entrega agora. Tente novamente.',
         );
       }
-      if (previousFee == null || previousFee != _quote!.fee) {
-        throw StateError(
-          'A taxa de entrega mudou. Confira o total e o pagamento antes de continuar.',
+      if (previousFee != null && previousFee != _quote!.fee) {
+        debugPrint(
+          'Checkout quote divergence (refresh): quoteInicial=$previousFee (quoteId=$previousQuoteId), quoteRecalculado=${_quote!.fee} (quoteId=${_quote!.id})',
         );
+        final addressChanged =
+            initialAddress.latitude != _deliveryAddress.latitude ||
+                initialAddress.longitude != _deliveryAddress.longitude ||
+                initialAddress.countryCode != _deliveryAddress.countryCode;
+        if (addressChanged) {
+          throw StateError(
+            'A taxa de entrega mudou. Confira o total e o pagamento antes de continuar.',
+          );
+        }
       }
       await _revalidateCart();
       final reference = FirebaseFirestore.instance.collection('orders').doc();
@@ -1329,10 +1354,47 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           throw StateError('Cotacao expirada. O pedido nao foi enviado.');
         }
         _quoteCache.remember(destination, current);
-        if (current.fee != (payload['deliveryFee'] as num).toDouble()) {
-          throw StateError(
-            'A entrega mudou de valor. O pedido não foi enviado. Confira a cotação antes de continuar.',
+        final payloadFee = (payload['deliveryFee'] as num).toDouble();
+        if (current.fee != payloadFee) {
+          debugPrint(
+            'Checkout quote divergence (write): quoteInicial=$payloadFee (quoteId=${payload['deliveryQuoteId']}), quoteRecalculado=${current.fee} (quoteId=${current.id})',
           );
+          final addressChanged =
+              destination.latitude != _deliveryAddress.latitude ||
+                  destination.longitude != _deliveryAddress.longitude ||
+                  destination.countryCode != _deliveryAddress.countryCode;
+          if (mounted && !addressChanged) {
+            _applyQuote(_deliveryAddress, current);
+          }
+          if (addressChanged) {
+            throw StateError(
+              'A entrega mudou de valor. O pedido não foi enviado. Confira a cotação antes de continuar.',
+            );
+          }
+          final updatedAmounts = LaunchFinancialPolicy.calculateOrderAmounts(
+            subtotalCentavos: _subtotalCentavos,
+            deliveryFeeCentavos: LaunchFinancialPolicy.toCentavos(
+              current.fee,
+              name: 'deliveryFee',
+            ),
+            requirePositiveTotal: true,
+          );
+          payload['deliveryFee'] = updatedAmounts.deliveryFee;
+          payload['merchantNet'] = updatedAmounts.merchantNet;
+          payload['totalBRL'] = updatedAmounts.totalBRL;
+          payload['displayTotal'] = _convertFromBRL(updatedAmounts.totalBRL);
+          final cashTenderedBrl = payload['cashTenderedBRL'];
+          if (cashTenderedBrl is num) {
+            final tenderedCentavos = LaunchFinancialPolicy.toCentavos(
+              cashTenderedBrl.toDouble(),
+              name: 'cashTenderedBRL',
+            );
+            final changeCentavos =
+                tenderedCentavos - updatedAmounts.totalCentavos;
+            payload['changeBRL'] = changeCentavos > 0
+                ? LaunchFinancialPolicy.fromCentavos(changeCentavos)
+                : 0.0;
+          }
         }
         if (current.id != null) payload['deliveryQuoteId'] = current.id;
         final persisted = Map<String, dynamic>.from(payload)
@@ -1661,20 +1723,22 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       : method == 'Dinheiro'
                           ? Icons.payments_outlined
                           : Icons.credit_card_rounded,
-                  size: 16,
+                  size: 15,
                 ),
                 const SizedBox(width: 4),
                 Flexible(
-                  child: Text(
-                    localizedLabel(context,
-                        method == 'Maquininha' ? 'Cartão na entrega' : method),
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: method == 'Maquininha' ? 12 : 12.5,
-                      fontWeight: FontWeight.w600,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      localizedLabel(context,
+                          method == 'Maquininha' ? 'Cartão na entrega' : method),
+                      maxLines: 1,
+                      softWrap: false,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: method == 'Maquininha' ? 11.5 : 12,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
@@ -1998,12 +2062,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             ),
                             Row(
                               children: [
-                                _paymentButton('PIX', flex: 26),
+                                _paymentButton('PIX', flex: 23),
                                 const SizedBox(width: 8),
-                                _paymentButton('Dinheiro', flex: 34),
+                                _paymentButton('Dinheiro', flex: 33),
                                 if (_deliveryCountry == 'BR') ...[
                                   const SizedBox(width: 8),
-                                  _paymentButton('Maquininha', flex: 40),
+                                  _paymentButton('Maquininha', flex: 44),
                                 ],
                               ],
                             ),
