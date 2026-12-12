@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 
 import '../core/operational_order_id.dart';
 import '../core/theme.dart';
+import '../data/customer_workspace.dart';
 import '../data/order_notifications.dart';
 import '../l10n/customer_localizations.dart';
 import '../widgets/commerce_components.dart';
@@ -42,6 +44,9 @@ class TrackingView extends StatefulWidget {
 
 class _TrackingViewState extends State<TrackingView> {
   bool _confirmationDismissed = false;
+  Timer? _unvalidatedTimer;
+  bool _unvalidatedEscapeReady = false;
+  bool _cancellingAttempt = false;
   String get orderId => widget.orderId;
   VoidCallback get onBack => widget.onBack;
   VoidCallback? get onRetry => widget.onRetry;
@@ -57,7 +62,67 @@ class _TrackingViewState extends State<TrackingView> {
   @override
   void didUpdateWidget(TrackingView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.orderId != widget.orderId) _confirmationDismissed = false;
+    if (oldWidget.orderId != widget.orderId) {
+      _confirmationDismissed = false;
+      _unvalidatedTimer?.cancel();
+      _unvalidatedTimer = null;
+      _unvalidatedEscapeReady = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _unvalidatedTimer?.cancel();
+    super.dispose();
+  }
+
+  bool _shouldShowEscape(bool pendingValidation, Map<String, dynamic> data) {
+    if (!pendingValidation) {
+      _unvalidatedTimer?.cancel();
+      _unvalidatedTimer = null;
+      return false;
+    }
+    if (_unvalidatedEscapeReady) return true;
+    final createdAt = data['createdAt'];
+    if (createdAt is Timestamp &&
+        DateTime.now().difference(createdAt.toDate()) >=
+            const Duration(seconds: 30)) {
+      return true;
+    }
+    _unvalidatedTimer ??= Timer(const Duration(seconds: 30), () {
+      if (mounted) {
+        setState(() => _unvalidatedEscapeReady = true);
+      }
+    });
+    return false;
+  }
+
+  Future<void> _cancelUnvalidatedAttempt(Map<String, dynamic> data) async {
+    if (_cancellingAttempt) return;
+    setState(() => _cancellingAttempt = true);
+    try {
+      final docId = data['_documentId'];
+      if (Firebase.apps.isNotEmpty && docId is String && docId.isNotEmpty) {
+        try {
+          await FirebaseFunctions.instanceFor(region: 'southamerica-east1')
+              .httpsCallable('chamaeDescartarPropostaPedido')
+              .call({'orderDocumentId': docId}).timeout(
+                  const Duration(seconds: 8));
+        } catch (e) {
+          debugPrint('Tracking cancel attempt discard non-fatal: $e');
+        }
+        try {
+          await FirebaseCustomerWorkspace()
+              .save({'pending': null}).timeout(const Duration(seconds: 6));
+        } catch (e) {
+          debugPrint('Tracking cancel attempt workspace non-fatal: $e');
+        }
+      }
+      if (!mounted) return;
+      onBack();
+    } finally {
+      if (mounted) setState(() => _cancellingAttempt = false);
+    }
   }
 
   @override
@@ -199,6 +264,34 @@ class _TrackingViewState extends State<TrackingView> {
                         ? 'A confirmação não foi concluída. Confira o pagamento e fale com a loja pelo pedido quando essa opção estiver disponível.'
                         : 'Aguarde a confirmação por aqui antes de fazer outro pedido.',
                     icon: Icons.receipt_long_outlined,
+                  ),
+                if (_shouldShowEscape(pendingValidation, data))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Center(
+                      child: TextButton.icon(
+                        onPressed: _cancellingAttempt
+                            ? null
+                            : () => _cancelUnvalidatedAttempt(data),
+                        style: TextButton.styleFrom(
+                          foregroundColor: AppColors.textSecondary,
+                          textStyle: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        icon: _cancellingAttempt
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.close_rounded, size: 17),
+                        label: const LocalizedText('Cancelar tentativa'),
+                      ),
+                    ),
                   ),
                 Container(
                   decoration: CustomerVisual.panel(),
