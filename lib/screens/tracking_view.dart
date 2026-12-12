@@ -156,7 +156,8 @@ class _TrackingViewState extends State<TrackingView> {
                 };
 
           return SingleChildScrollView(
-            padding: CustomerVisual.pagePadding(context),
+            padding: CustomerVisual.pagePadding(context)
+                .add(const EdgeInsets.only(top: 10)),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

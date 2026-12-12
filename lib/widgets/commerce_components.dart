@@ -812,12 +812,17 @@ class _ConvenienceCampaignState extends State<ConvenienceCampaign> {
     );
   }
 
-  Widget _slide(String assetPath) => Image.asset(
-        assetPath,
-        fit: BoxFit.cover,
-        width: double.infinity,
-        height: double.infinity,
-        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+  Widget _slide(String assetPath) => ClipRect(
+        child: Transform.scale(
+          scale: 1.035,
+          child: Image.asset(
+            assetPath,
+            fit: BoxFit.cover,
+            width: double.infinity,
+            height: double.infinity,
+            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+          ),
+        ),
       );
 }
 

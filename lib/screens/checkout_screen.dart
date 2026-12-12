@@ -1143,13 +1143,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           }
         }
         final savedFee = (payload['deliveryFee'] as num?)?.toDouble();
-        if (!staleTerminal &&
+        final savedPix = payload['pixRequested'] == true;
+        final savedMethod = payload['paymentMethod']?.toString();
+        final savedTotal = (payload['totalBRL'] as num?)?.toDouble();
+        final staleUnsentMismatch = !staleTerminal &&
             !existsOnServer &&
-            _quote != null &&
-            savedFee != null &&
-            savedFee != _quote!.fee) {
+            (savedPix != aguardandoPix ||
+                savedMethod != _paymentMethodForOrder ||
+                (_quote != null && savedFee != null && savedFee != _quote!.fee) ||
+                (savedTotal != null && savedTotal != _launchAmounts.totalBRL));
+        if (staleUnsentMismatch) {
           debugPrint(
-            'Checkout discarding stale pending proposal: quoteInicial=$savedFee (quoteId=${payload['deliveryQuoteId']}), quoteRecalculado=${_quote!.fee} (quoteId=${_quote!.id})',
+            'Checkout discarding stale pending proposal: savedMethod=$savedMethod savedPix=$savedPix expectedMethod=$_paymentMethodForOrder expectedPix=$aguardandoPix quoteInicial=$savedFee (quoteId=${payload['deliveryQuoteId']}), quoteRecalculado=${_quote?.fee} (quoteId=${_quote?.id})',
           );
           staleTerminal = true;
           await _workspace!.save({'pending': null});
