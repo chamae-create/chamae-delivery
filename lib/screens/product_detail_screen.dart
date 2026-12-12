@@ -17,12 +17,14 @@ class ProductDetailScreen extends StatefulWidget {
     required this.add,
     this.recommendations = const [],
     this.onRecommendation,
+    this.onAddRecommendation,
   });
   final Product product;
   final int Function() remaining;
   final bool Function(int quantity) add;
   final List<Product> recommendations;
   final ValueChanged<Product>? onRecommendation;
+  final ValueChanged<Product>? onAddRecommendation;
   @override
   State<ProductDetailScreen> createState() => _ProductDetailScreenState();
 }
@@ -39,18 +41,21 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         !restricted &&
         commerciallyAvailable(product) &&
         widget.remaining() >= quantity;
+    final productCategory = product.category.trim().toLowerCase();
     final recommendations = restricted
         ? <Product>[]
         : widget.recommendations
               .where(
                 (p) =>
                     p.id != product.id &&
+                    p.category.trim().toLowerCase() == productCategory &&
                     !restrictedCatalogProduct(p) &&
                     commerciallyAvailable(p),
               )
               .toList();
     final nav = CommerceRouteNavigation.bar(context, 0);
     return Scaffold(
+      backgroundColor: AppTheme.lightBg,
       appBar: const CommerceAppBar(title: 'Produto'),
       body: SafeArea(
         top: false,
@@ -68,15 +73,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                     width: double.infinity,
                     padding: const EdgeInsets.all(14),
                     decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Color(0xFF1A140B),
-                          Color(0xFF2D210F),
-                          Color(0xFF14110C),
-                        ],
-                      ),
+                      color: Color(0xFFF6F1E7),
                       borderRadius: BorderRadius.vertical(
                         bottom: Radius.elliptical(220, 28),
                       ),
@@ -224,15 +221,19 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                         scrollDirection: Axis.horizontal,
                         itemCount: recommendations.length,
                         separatorBuilder: (_, __) => const SizedBox(width: 8),
-                        itemBuilder: (_, index) => SizedBox(
-                          width: 126,
-                          child: CommerceProductCard(
-                            product: recommendations[index],
-                            onOpen: () => widget.onRecommendation!(
-                              recommendations[index],
+                        itemBuilder: (_, index) {
+                          final rec = recommendations[index];
+                          return SizedBox(
+                            width: 126,
+                            child: CommerceProductCard(
+                              product: rec,
+                              onOpen: () => widget.onRecommendation!(rec),
+                              onAdd: widget.onAddRecommendation == null
+                                  ? null
+                                  : () => widget.onAddRecommendation!(rec),
                             ),
-                          ),
-                        ),
+                          );
+                        },
                       ),
                     ),
                   ],

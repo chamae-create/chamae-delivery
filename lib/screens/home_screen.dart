@@ -479,11 +479,24 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
             recommendations:
                 visibleCatalogProducts(_latestProducts.values.toList())
                     .where(
-                      (p) => p.id != product.id && !restrictedCatalogProduct(p),
+                      (p) =>
+                          p.id != product.id &&
+                          p.category.trim().toLowerCase() ==
+                              product.category.trim().toLowerCase() &&
+                          !restrictedCatalogProduct(p) &&
+                          commerciallyAvailable(p),
                     )
                     .take(8)
                     .toList(),
             onRecommendation: _showProduct,
+            onAddRecommendation: (rec) {
+              if (!_workspaceReady ||
+                  !commerciallyAvailable(rec) ||
+                  restrictedCatalogProduct(rec)) {
+                return;
+              }
+              _addToCart(rec);
+            },
             remaining: () => product.stock - (_cart[product.id]?.quantity ?? 0),
             add: (quantity) {
               final current = _latestProducts[product.id];

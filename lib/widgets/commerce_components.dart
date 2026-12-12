@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../core/theme.dart';
+import '../core/catalog.dart';
 import '../core/models.dart';
+import '../core/restricted_catalog.dart';
+import '../core/theme.dart';
 import '../l10n/customer_localizations.dart';
 import 'customer_visual.dart';
 import 'product_image.dart';
@@ -507,17 +509,17 @@ class CategoryBannerTile extends StatelessWidget {
                       ),
                     ),
                   ),
-                const DecoratedBox(
+                DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
+                        Colors.black.withValues(alpha: 0.28),
                         Colors.transparent,
-                        Colors.transparent,
-                        Color(0x9E0B0907),
+                        Colors.black.withValues(alpha: 0.82),
                       ],
-                      stops: [0.0, 0.58, 1.0],
+                      stops: const [0.0, 0.42, 1.0],
                     ),
                   ),
                 ),
@@ -538,6 +540,13 @@ class CategoryBannerTile extends StatelessWidget {
                             height: 1.15,
                             fontWeight: FontWeight.w800,
                             color: Colors.white,
+                            shadows: [
+                              Shadow(
+                                color: Colors.black87,
+                                blurRadius: 6,
+                                offset: Offset(0, 1),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -734,24 +743,27 @@ class _ConvenienceCampaignState extends State<ConvenienceCampaign> {
     final es = Localizations.localeOf(context).languageCode == 'es';
     return Column(
       children: [
-        ColoredBox(
-          color: const Color(0xFF111111),
-          child: SizedBox(
-            width: double.infinity,
-            child: AspectRatio(
-              aspectRatio: 2752 / 1536,
-              child: Listener(
-                onPointerDown: (_) => _pauseAutoPlay(),
-                onPointerUp: (_) => _resumeAutoPlay(),
-                onPointerCancel: (_) => _resumeAutoPlay(),
-                child: PageView(
-                  key: const ValueKey('premium-campaign-carousel'),
-                  controller: pages,
-                  onPageChanged: (value) => setState(() => selected = value),
-                  children: [
-                    _slide('assets/images/banners/home_hero_pitstop_v8.jpg'),
-                    _slide('assets/images/banners/home_hero_kaipi_fruit.jpg'),
-                  ],
+        ClipRRect(
+          borderRadius: BorderRadius.zero,
+          child: ColoredBox(
+            color: const Color(0xFF111111),
+            child: SizedBox(
+              width: double.infinity,
+              child: AspectRatio(
+                aspectRatio: 2752 / 1536,
+                child: Listener(
+                  onPointerDown: (_) => _pauseAutoPlay(),
+                  onPointerUp: (_) => _resumeAutoPlay(),
+                  onPointerCancel: (_) => _resumeAutoPlay(),
+                  child: PageView(
+                    key: const ValueKey('premium-campaign-carousel'),
+                    controller: pages,
+                    onPageChanged: (value) => setState(() => selected = value),
+                    children: [
+                      _slide('assets/images/banners/home_hero_pitstop_v8.jpg'),
+                      _slide('assets/images/banners/home_hero_kaipi_fruit.jpg'),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1121,7 +1133,9 @@ class CommerceProductCard extends StatelessWidget {
                     },
                   ),
                 ),
-                if (onAdd == null)
+                if (onAdd == null &&
+                    (!commerciallyAvailable(product) ||
+                        restrictedCatalogProduct(product)))
                   const Padding(
                     padding: EdgeInsets.fromLTRB(8, 0, 8, 5),
                     child: LocalizedText(
@@ -1335,34 +1349,6 @@ class CommerceProfileBanner extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0x55000000),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: AppTheme.goldMid.withValues(alpha: 0.7),
-                        ),
-                      ),
-                      child: const Text(
-                        'PIT STOP V8',
-                        style: TextStyle(
-                          color: AppTheme.primaryYellow,
-                          fontSize: 11,
-                          letterSpacing: 1.4,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
                 Row(
                   children: [
                     GestureDetector(

@@ -125,7 +125,8 @@ class _CartScreenState extends State<CartScreen> {
                       ),
                     )
                   : ListView.builder(
-                      padding: CustomerVisual.pagePadding(context),
+                      padding: CustomerVisual.pagePadding(context)
+                          .add(const EdgeInsets.only(top: 10)),
                       itemCount: items.length + 2,
                       itemBuilder: (context, index) {
                         if (index > 0 && index <= items.length) {
@@ -216,24 +217,78 @@ class _CartScreenState extends State<CartScreen> {
                                   ),
                                   const SizedBox(height: 12),
                                   if (!open)
-                                    Padding(
-                                      padding:
-                                          const EdgeInsets.only(bottom: 12),
-                                      child: LocalizedText(
-                                        hoursLabel,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
+                                    Container(
+                                      margin: const EdgeInsets.only(bottom: 12),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                        vertical: 14,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        gradient: const LinearGradient(
+                                          begin: Alignment.topLeft,
+                                          end: Alignment.bottomRight,
+                                          colors: [
+                                            Color(0xFFF7EEDB),
+                                            Color(0xFFEFE0C2),
+                                          ],
                                         ),
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(
+                                          color: const Color(0xFFC99B3B),
+                                          width: 1.2,
+                                        ),
+                                        boxShadow: const [
+                                          BoxShadow(
+                                            color: Color(0x18916A16),
+                                            blurRadius: 10,
+                                            offset: Offset(0, 4),
+                                          ),
+                                        ],
+                                      ),
+                                      child: const Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              Icon(
+                                                Icons.access_time_rounded,
+                                                color: Color(0xFF5C4312),
+                                                size: 18,
+                                              ),
+                                              SizedBox(width: 6),
+                                              Flexible(
+                                                child: FittedBox(
+                                                  fit: BoxFit.scaleDown,
+                                                  child: Text(
+                                                    'DELIVERY OFF',
+                                                    style: TextStyle(
+                                                      fontSize: 15,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      letterSpacing: 1.1,
+                                                      color: Color(0xFF5C4312),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          SizedBox(height: 4),
+                                          Text(
+                                            'ABRE AS 08:00 (MS)',
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: Color(0xFF7A5B1E),
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   _buildCheckoutAction(open),
-                                  if (!open)
-                                    const Padding(
-                                      padding: EdgeInsets.only(top: 10),
-                                      child: LocalizedText(
-                                        'O catálogo continua disponível. Os pedidos voltam às 08:00 (MS).',
-                                      ),
-                                    ),
                                 ],
                         );
                       },
