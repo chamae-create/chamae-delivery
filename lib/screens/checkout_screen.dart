@@ -132,6 +132,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   bool _pendingLoaded = false;
   bool _verified = false;
   bool _editName = false, _editPhone = false;
+  String _writeStage = '[orders]';
   CustomerWorkspace? _workspace;
   AccountVerification get _verification =>
       widget.verification ?? ConfiguredAccountVerification();
@@ -1103,6 +1104,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     }
     _workspace ??= widget.workspace ?? FirebaseCustomerWorkspace();
     if (!_pendingLoaded) {
+      _writeStage = '[workspace]';
       final saved = (await _workspace!.read())['pending'];
       _pendingLoaded = true;
       if (saved is Map &&
@@ -1116,6 +1118,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         var existsOnServer = false;
         if (Firebase.apps.isNotEmpty) {
           try {
+            _writeStage = '[orders]';
             final existingPending = await FirebaseFirestore.instance
                 .collection('orders')
                 .doc(saved['documentId'] as String)
@@ -1130,12 +1133,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       .toLowerCase();
               if (_terminalOrderStatuses.contains(pendingStatus)) {
                 staleTerminal = true;
+                _writeStage = '[workspace]';
                 await _workspace!.save({'pending': null});
               }
             }
           } on FirebaseException catch (e) {
             debugPrint(
-              'Checkout pending lookup (${e.code}): ${e.message}',
+              '$_writeStage pending lookup (${e.code}): ${e.message}',
             );
             if (e.code != 'permission-denied' && e.code != 'not-found') {
               rethrow;
@@ -1154,9 +1158,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 (savedTotal != null && savedTotal != _launchAmounts.totalBRL));
         if (staleUnsentMismatch) {
           debugPrint(
-            'Checkout discarding stale pending proposal: savedMethod=$savedMethod savedPix=$savedPix expectedMethod=$_paymentMethodForOrder expectedPix=$aguardandoPix quoteInicial=$savedFee (quoteId=${payload['deliveryQuoteId']}), quoteRecalculado=${_quote?.fee} (quoteId=${_quote?.id})',
+            '[workspace] discarding stale pending proposal: savedMethod=$savedMethod savedPix=$savedPix expectedMethod=$_paymentMethodForOrder expectedPix=$aguardandoPix quoteInicial=$savedFee (quoteId=${payload['deliveryQuoteId']}), quoteRecalculado=${_quote?.fee} (quoteId=${_quote?.id})',
           );
           staleTerminal = true;
+          _writeStage = '[workspace]';
           await _workspace!.save({'pending': null});
         }
         if (!staleTerminal) {
@@ -1182,6 +1187,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         );
       }
       if (Firebase.apps.isNotEmpty) {
+        _writeStage = '[orders]';
         final existing = await FirebaseFirestore.instance
             .collection('orders')
             .where('customerUid', isEqualTo: customerUid)
@@ -1210,6 +1216,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         _deliveryAddress.countryCode,
         widget.cartItems.map((i) => i.id).toList(),
       );
+      _writeStage = '[workspace]';
       await _workspace!.save({
         'contact': {
           'name': UserSession.fullName,
@@ -1405,12 +1412,14 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         final persisted = Map<String, dynamic>.from(payload)
           ..remove('createdAt')
           ..remove('exchangeRateCapturedAt');
+        _writeStage = '[workspace]';
         await _workspace!.save({
           'pending': {
             'documentId': _pendingOrder!.reference.id,
             'payload': persisted,
           },
         });
+        _writeStage = '[orders]';
         await _pendingOrder!.reference
             .set(_pendingPayload!)
             .timeout(const Duration(seconds: 20));
@@ -1560,7 +1569,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         ),
       );
     } catch (e, st) {
-      debugPrint('Checkout _iniciarPagamentoPixReal erro: $e\n$st');
+      debugPrint('$_writeStage Checkout _iniciarPagamentoPixReal erro: $e\n$st');
       await _clearUnsentPendingOnError(e);
       if (!mounted) return;
       setState(() => _isLoading = false);
@@ -1592,15 +1601,15 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     }
     if (e is FirebaseException) {
       if (_isStagingEnv || kDebugMode) {
-        return '[${e.code}] ${e.message ?? e}';
+        return '$_writeStage [${e.code}] ${e.message ?? e}';
       }
       if (e.code == 'permission-denied') {
-        return 'Permissão recusada ao enviar o pedido (${e.code}). Confira seus dados e o horário da loja.';
+        return 'Permissão recusada ao enviar o pedido ($_writeStage ${e.code}). Confira seus dados e o horário da loja.';
       }
       if (e.code == 'failed-precondition') {
-        return 'Não foi possível validar o pedido (${e.code}). Atualize os dados e tente novamente.';
+        return 'Não foi possível validar o pedido ($_writeStage ${e.code}). Atualize os dados e tente novamente.';
       }
-      return '$fallback (${e.code})';
+      return '$fallback ($_writeStage ${e.code})';
     }
     return fallback;
   }
@@ -1653,7 +1662,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         ),
       );
     } catch (e, st) {
-      debugPrint('Checkout _gravarPedidoFirestore erro: $e\n$st');
+      debugPrint('$_writeStage Checkout _gravarPedidoFirestore erro: $e\n$st');
       await _clearUnsentPendingOnError(e);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
