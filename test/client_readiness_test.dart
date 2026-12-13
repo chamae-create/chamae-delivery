@@ -173,23 +173,22 @@ void main() {
     await tester.ensureVisible(find.text('Dinheiro'));
     await tester.tap(find.text('Dinheiro'));
     await tester.pumpAndSettle();
-    for (final currency in ['BRL']) {
-      await tester.ensureVisible(find.text(currency));
-      await tester.tap(find.text(currency));
-      await tester.pumpAndSettle();
-      final input = find.widgetWithText(TextField, 'Valor que será entregue');
-      await tester.ensureVisible(input);
-      await tester.enterText(input, currency == 'PYG' ? '100000' : '100');
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Troco em Real'), findsWidgets);
-      expect(tester.takeException(), isNull);
-    }
+    expect(find.textContaining('Troco em Real'), findsWidgets);
+    expect(find.text('Troco para quanto?'), findsOneWidget);
+    final input = find.byType(TextField).first;
+    await tester.ensureVisible(input);
+    await tester.enterText(input, '10000');
+    await tester.pumpAndSettle();
+    expect(find.text('100,00'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
-  testWidgets('pagamento dividido em dinheiro fica disponível na v1', (tester) async {
+  testWidgets('pagamento dividido permanece desabilitado na v1',
+      (tester) async {
     await tester.pumpWidget(checkout('BR'));
     await tester.pumpAndSettle();
-    expect(find.byType(Switch), findsOneWidget);
-    expect(find.text('Dividir pagamento'), findsOneWidget);
+    expect(kEnableSplitPayment, isFalse);
+    expect(find.byType(Switch), findsNothing);
+    expect(find.text('Dividir pagamento'), findsNothing);
   });
   testWidgets('carrinho altera quantidade, total e remove item',
       (tester) async {
@@ -231,7 +230,8 @@ void main() {
                   of: find.byType(CustomScrollView),
                   matching: find.byType(Scrollable))
               .first);
-      await Scrollable.ensureVisible(tester.element(find.text('Bebida 350 ml').first),
+      await Scrollable.ensureVisible(
+          tester.element(find.text('Bebida 350 ml').first),
           alignment: .3);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Bebida 350 ml').first);

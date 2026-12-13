@@ -617,11 +617,13 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
     }
   }
 
-  bool _canQuoteAddress(DeliveryAddress? address) =>
-      address != null &&
-      address.confirmed &&
-      address.hasCoordinates &&
-      ['BR', 'PY'].contains(address.countryCode);
+  bool _canQuoteAddress(DeliveryAddress? address) {
+    if (address == null) return false;
+    final normalized = normalizeBorderDestination(address);
+    return normalized.confirmed &&
+        normalized.hasCoordinates &&
+        ['BR', 'PY'].contains(normalized.countryCode);
+  }
 
   void _abrirMenuApple() {
     Navigator.push(
@@ -687,23 +689,23 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
       case 'Todos':
         return Icons.grid_view_rounded;
       case 'Cervejas':
-        return Icons.sports_bar_rounded;
+        return Icons.sports_bar_outlined;
       case 'Destilados':
-        return Icons.liquor_rounded;
+        return Icons.liquor_outlined;
       case 'Kaipi Fruit':
-        return Icons.local_dining_rounded;
+        return Icons.local_bar_outlined;
       case 'Energéticos':
-        return Icons.battery_charging_full_rounded;
+        return Icons.bolt_rounded;
       case 'Vinhos':
-        return Icons.wine_bar_rounded;
+        return Icons.wine_bar_outlined;
       case 'Refrigerantes & Sucos':
-        return Icons.local_drink_rounded;
+        return Icons.local_drink_outlined;
       case 'Snacks & Doces':
         return Icons.cookie_outlined;
       case 'Gelo & Conveniência':
         return Icons.ac_unit_rounded;
       default:
-        return Icons.category_rounded;
+        return Icons.category_outlined;
     }
   }
 
@@ -850,38 +852,74 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
   Widget _sectionTitle(
     String title,
     IconData icon, {
+    String? subtitle,
     String? action,
     VoidCallback? onAction,
     Key? key,
   }) =>
       Padding(
         key: key,
-        padding: const EdgeInsets.fromLTRB(14, 8, 10, 5),
+        padding: const EdgeInsets.fromLTRB(16, 12, 10, 8),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Icon(icon, color: AppColors.darkGold, size: 22),
-            const SizedBox(width: 7),
+            Icon(icon, color: AppTheme.goldDeep, size: 21),
+            const SizedBox(width: 8),
             Expanded(
-              child: LocalizedText(
-                title,
-                style: const TextStyle(
-                  fontSize: 19,
-                  height: 1.15,
-                  fontWeight: FontWeight.w800,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  LocalizedText(
+                    title,
+                    style: const TextStyle(
+                      color: AppTheme.textDark,
+                      fontSize: 18.5,
+                      height: 1.15,
+                      letterSpacing: -0.25,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 2),
+                    LocalizedText(
+                      subtitle,
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
             if (action != null)
               TextButton(
                 onPressed: onAction,
                 style: TextButton.styleFrom(
+                  foregroundColor: AppColors.darkGold,
+                  minimumSize: const Size(44, 38),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    LocalizedText(action, style: const TextStyle(fontSize: 11)),
-                    const Icon(Icons.chevron_right, size: 17),
+                    LocalizedText(
+                      action,
+                      style: const TextStyle(
+                        color: AppColors.darkGold,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(width: 1),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      size: 17,
+                      color: AppColors.darkGold,
+                    ),
                   ],
                 ),
               ),
@@ -889,146 +927,174 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
         ),
       );
 
-  // Only explicitly beverage/ice categories use the ice artwork. Mixed
-  // convenience categories do not imply cold storage for each product.
-  bool _coldArtwork(Product product) => const {
-        'cervejas',
-        'energéticos',
-        'refrigerantes & sucos',
-        'água',
-        'gelo',
-      }.contains(product.category.trim().toLowerCase());
-
-  BoxDecoration _productBackdrop(Product product) => BoxDecoration(
-        color: AppTheme.darkBg,
-        gradient: _coldArtwork(product) ? null : CustomerVisual.charcoal,
-        image: !_coldArtwork(product)
-            ? null
-            : const DecorationImage(
-                image: ResizeImage(
-                  AssetImage('assets/images/home/commerce_backdrop.png'),
-                  width: 600,
-                ),
-                fit: BoxFit.cover,
-              ),
-      );
-
-  Widget _buildOfferCard(Product product) {
+  Widget _buildOfferCard(Product product, {bool isHighlight = false}) {
     final scale = MediaQuery.textScalerOf(context).scale(1);
+    final badgeLabel = isHighlight ? 'DESTAQUE' : 'OFERTA DO DIA';
     return Semantics(
       button: true,
       label: 'Ver oferta de ${product.name}',
-      child: Material(
-        color: AppTheme.darkBg,
-        borderRadius: BorderRadius.circular(14),
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: CustomerVisual.obsidian,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: AppColors.borderGoldMetallic,
+            width: 1.2,
+          ),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x2811100E),
+              blurRadius: 14,
+              offset: Offset(0, 5),
+            ),
+          ],
+        ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => _showProduct(product),
-          child: Ink(
-            decoration: _productBackdrop(product),
-            child: Stack(
-              children: [
-                Positioned(
-                  top: 6,
-                  bottom: 6,
-                  right: 2,
-                  width: scale > 1.3 ? 64 : 76,
-                  child: ExcludeSemantics(
-                    child: ProductImage(
-                      url: product.imageUrl,
-                      darkPlaceholder: true,
-                    ),
-                  ),
-                ),
-                Positioned.fill(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [
-                          Colors.black.withValues(alpha: .92),
-                          Colors.black.withValues(alpha: .55),
-                          Colors.transparent,
-                        ],
-                        stops: const [0, .55, 1],
-                      ),
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(9),
-                  child: SizedBox(
-                    width: scale > 1.3 ? 144 : 114,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const LocalizedText(
-                          'OFERTA DO DIA',
-                          style: TextStyle(
-                            color: AppTheme.primaryYellow,
-                            fontSize: 10,
-                            letterSpacing: .6,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Expanded(
-                          child: Text(
-                            product.name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                              height: 1.1,
-                              fontWeight: FontWeight.w800,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () => _showProduct(product),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final showBottle = constraints.maxWidth >= 148 && scale <= 1.5;
+                final bottleWidth = (constraints.maxWidth * 0.37).clamp(
+                  52.0,
+                  76.0,
+                );
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // Warm amber-golden glow behind the product bottle on the right
+                    Positioned(
+                      right: -18,
+                      top: 8,
+                      bottom: 4,
+                      width: bottleWidth + 56,
+                      child: const IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: RadialGradient(
+                              colors: [
+                                Color(0x55D49B27),
+                                Color(0x20B88B28),
+                                Colors.transparent,
+                              ],
+                              stops: [0.0, 0.55, 1.0],
                             ),
                           ),
                         ),
-                        LocalizedText(
-                          _formatMoney(product.price),
-                          maxLines: 2,
-                          style: const TextStyle(
-                            color: AppTheme.primaryYellow,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    if (showBottle)
+                      Positioned(
+                        top: 12,
+                        bottom: 10,
+                        right: 4,
+                        width: bottleWidth,
+                        child: ExcludeSemantics(
+                          child: ProductImage(
+                            url: product.imageUrl,
+                            darkPlaceholder: true,
+                            fit: BoxFit.contain,
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        Container(
-                          constraints: const BoxConstraints(minHeight: 30),
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(
-                            gradient: CustomerVisual.gold,
-                            borderRadius: BorderRadius.circular(24),
+                      ),
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        12,
+                        12,
+                        showBottle ? bottleWidth + 2 : 12,
+                        11,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          LocalizedText(
+                            badgeLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppTheme.goldChampagne,
+                              fontSize: 10,
+                              letterSpacing: 1.0,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Flexible(
-                                child: LocalizedText(
-                                  commerciallyAvailable(product)
-                                      ? 'Aproveitar'
-                                      : 'Indisponível',
-                                  style: const TextStyle(
-                                    color: AppTheme.darkBg,
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 12,
+                          const SizedBox(height: 6),
+                          Expanded(
+                            child: Text(
+                              product.name,
+                              maxLines: scale > 1.3 ? 2 : 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13.5,
+                                height: 1.16,
+                                letterSpacing: -0.1,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: LocalizedText(
+                              _formatMoney(product.price),
+                              maxLines: 1,
+                              style: const TextStyle(
+                                color: AppTheme.goldBright,
+                                fontSize: 18.5,
+                                letterSpacing: -0.3,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Container(
+                            constraints: const BoxConstraints(minHeight: 30),
+                            padding: const EdgeInsets.fromLTRB(11, 5, 7, 5),
+                            decoration: BoxDecoration(
+                              gradient: CustomerVisual.gold,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: AppTheme.goldBright,
+                                width: 0.8,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: LocalizedText(
+                                    commerciallyAvailable(product)
+                                        ? 'Aproveitar'
+                                        : 'Indisponível',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: AppTheme.obsidianDark,
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 11.5,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              const Icon(
-                                Icons.chevron_right,
-                                color: AppTheme.darkBg,
-                                size: 19,
-                              ),
-                            ],
+                                const SizedBox(width: 1),
+                                const Icon(
+                                  Icons.chevron_right_rounded,
+                                  color: AppTheme.obsidianDark,
+                                  size: 16,
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                ),
-              ],
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -1048,10 +1114,10 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                       : constraints.crossAxisExtent > 600
                           ? 3
                           : 2,
-              crossAxisSpacing: 10,
+              crossAxisSpacing: 12,
               mainAxisSpacing: 12,
               mainAxisExtent:
-                  252 + 190 * (MediaQuery.textScalerOf(context).scale(1) - 1),
+                  256 + 185 * (MediaQuery.textScalerOf(context).scale(1) - 1),
             ),
             delegate: SliverChildBuilderDelegate(
               (context, index) => _buildProductCard(products[index]),
@@ -1125,66 +1191,98 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
         _productGrid(products),
       ];
     }
-    final offers = visibleCatalogProducts(source, onlyOffers: true);
-    final popular = products.where((p) => p.salesCount > 0).take(6).toList();
+    final rawOffers = visibleCatalogProducts(source, onlyOffers: true);
+    final promoEntries = <({Product product, bool isHighlight})>[
+      for (final p in rawOffers) (product: p, isHighlight: false),
+    ];
+    if (promoEntries.length == 1) {
+      final firstId = promoEntries.first.product.id;
+      final candidates = products
+          .where((p) => p.id != firstId && commerciallyAvailable(p))
+          .toList()
+        ..sort((a, b) => b.salesCount.compareTo(a.salesCount));
+      if (candidates.isNotEmpty) {
+        promoEntries.add((product: candidates.first, isHighlight: true));
+      }
+    }
+    final popular = products.where((p) => p.salesCount > 0).take(8).toList();
+    final favProducts =
+        products.where((p) => _favorites.contains(p.id)).toList();
     return [
-      if (offers.isNotEmpty) ...[
+      if (promoEntries.isNotEmpty) ...[
         SliverToBoxAdapter(
           child: _sectionTitle(
             'Promoções do dia',
-            Icons.local_fire_department_rounded,
+            Icons.local_fire_department_outlined,
             action: 'Ver todas',
             onAction: _showOffers,
           ),
         ),
         SliverToBoxAdapter(
-          child: SizedBox(
-            height: 144 + 190 * (MediaQuery.textScalerOf(context).scale(1) - 1),
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              itemCount: offers.length,
-              separatorBuilder: (context, index) => const SizedBox(width: 12),
-              itemBuilder: (context, i) => SizedBox(
-                width: ((MediaQuery.sizeOf(context).width - 40) / 2).clamp(
-                  170.0,
-                  310.0,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final scale = MediaQuery.textScalerOf(context).scale(1);
+              final availWidth = constraints.maxWidth;
+              final twoUp = availWidth >= 340 && scale <= 1.35;
+              final cardWidth = twoUp
+                  ? ((availWidth - 32 - 12) / 2).clamp(150.0, 290.0)
+                  : (availWidth - 48).clamp(170.0, 310.0);
+              final height = 198 + 165 * (scale - 1).clamp(0.0, 1.4);
+              return SizedBox(
+                height: height,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  itemCount: promoEntries.length,
+                  separatorBuilder: (context, index) =>
+                      const SizedBox(width: 12),
+                  itemBuilder: (context, i) => SizedBox(
+                    width: cardWidth,
+                    child: _buildOfferCard(
+                      promoEntries[i].product,
+                      isHighlight: promoEntries[i].isHighlight,
+                    ),
+                  ),
                 ),
-                child: _buildOfferCard(offers[i]),
-              ),
-            ),
+              );
+            },
           ),
         ),
       ],
-      if (products.where((p) => _favorites.contains(p.id)).isNotEmpty) ...[
+      if (favProducts.isNotEmpty) ...[
         SliverToBoxAdapter(
           child: _sectionTitle(
             'Seus favoritos',
-            Icons.favorite_rounded,
+            Icons.favorite_border_rounded,
             action: 'Ver todos',
             onAction: _abrirMenuApple,
           ),
         ),
         SliverToBoxAdapter(
-          child: SizedBox(
-            height: 170 + 190 * (MediaQuery.textScalerOf(context).scale(1) - 1),
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              itemCount: products.where((p) => _favorites.contains(p.id)).length,
-              separatorBuilder: (context, index) => const SizedBox(width: 10),
-              itemBuilder: (context, i) {
-                final favList =
-                    products.where((p) => _favorites.contains(p.id)).toList();
-                return SizedBox(
-                  width: ((MediaQuery.sizeOf(context).width - 58) / 4).clamp(
-                    106.0,
-                    180.0,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final scale = MediaQuery.textScalerOf(context).scale(1);
+              final cardWidth = scale > 1.35
+                  ? ((constraints.maxWidth - 44) / 2.2).clamp(124.0, 176.0)
+                  : ((constraints.maxWidth - 32 - 20) / 3.22).clamp(
+                      100.0,
+                      144.0,
+                    );
+              return SizedBox(
+                height: 184 + 170 * (scale - 1),
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  itemCount: favProducts.length,
+                  separatorBuilder: (context, index) =>
+                      const SizedBox(width: 10),
+                  itemBuilder: (context, i) => SizedBox(
+                    width: cardWidth,
+                    child: _buildProductCard(favProducts[i], compact: true),
                   ),
-                  child: _buildProductCard(favList[i]),
-                );
-              },
-            ),
+                ),
+              );
+            },
           ),
         ),
       ],
@@ -1198,21 +1296,30 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
           ),
         ),
         SliverToBoxAdapter(
-          child: SizedBox(
-            height: 170 + 190 * (MediaQuery.textScalerOf(context).scale(1) - 1),
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              itemCount: popular.length,
-              separatorBuilder: (context, index) => const SizedBox(width: 10),
-              itemBuilder: (context, i) => SizedBox(
-                width: ((MediaQuery.sizeOf(context).width - 58) / 4).clamp(
-                  106.0,
-                  180.0,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final scale = MediaQuery.textScalerOf(context).scale(1);
+              final cardWidth = scale > 1.35
+                  ? ((constraints.maxWidth - 44) / 2.2).clamp(124.0, 176.0)
+                  : ((constraints.maxWidth - 32 - 20) / 3.22).clamp(
+                      100.0,
+                      144.0,
+                    );
+              return SizedBox(
+                height: 184 + 170 * (scale - 1),
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  itemCount: popular.length,
+                  separatorBuilder: (context, index) =>
+                      const SizedBox(width: 10),
+                  itemBuilder: (context, i) => SizedBox(
+                    width: cardWidth,
+                    child: _buildProductCard(popular[i], compact: true),
+                  ),
                 ),
-                child: _buildProductCard(popular[i]),
-              ),
-            ),
+              );
+            },
           ),
         ),
       ],
@@ -1220,6 +1327,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
         child: _sectionTitle(
           'Todos os produtos',
           Icons.shopping_bag_outlined,
+          subtitle: 'Encontre o que precisa',
           key: _catalogAnchor,
         ),
       ),
@@ -1308,15 +1416,15 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
       if (eligible.any((p) => p.isOffer)) 'Ofertas do Dia',
       if (eligible.any((p) => p.isCombo)) 'Combos Festa',
     ];
-    final cardHeight = 92 + 26 * (scale - 1).clamp(0.0, 1.5);
+    final cardHeight = 76 + 26 * (scale - 1).clamp(0.0, 1.5);
     return SizedBox(
-      height: cardHeight + 12,
+      height: cardHeight + 14,
       child: ListView.separated(
         controller: _categoryScrollCtrl,
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
         itemCount: shortcuts.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 9),
+        separatorBuilder: (_, __) => const SizedBox(width: 10),
         itemBuilder: (context, index) {
           final category = shortcuts[index];
           final offer = category == 'Ofertas do Dia';
@@ -1335,6 +1443,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                   : combo
                       ? Icons.inventory_2_outlined
                       : _categoryIcon(category);
+          final chipWidth = category.length > 13 ? 102.0 : 84.0;
           return Semantics(
             button: true,
             selected: selected,
@@ -1348,26 +1457,29 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                   _selectCategory(category);
                 }
               },
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(16),
               child: Container(
-                width: 104,
+                width: chipWidth,
                 height: cardHeight,
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                    const EdgeInsets.symmetric(horizontal: 7, vertical: 7),
                 decoration: BoxDecoration(
-                  gradient: selected ? CustomerVisual.gold : null,
-                  color: selected ? null : Colors.white,
-                  borderRadius: BorderRadius.circular(14),
+                  gradient: selected ? CustomerVisual.obsidian : null,
+                  color: selected ? null : AppColors.surfaceWhite,
+                  borderRadius: BorderRadius.circular(16),
                   border: Border.all(
                     color: selected
-                        ? AppTheme.goldMid
+                        ? AppColors.borderGoldMetallic
                         : AppColors.borderLight,
+                    width: selected ? 1.2 : 1.0,
                   ),
-                  boxShadow: const [
+                  boxShadow: [
                     BoxShadow(
-                      color: Color(0x10916A16),
-                      blurRadius: 8,
-                      offset: Offset(0, 3),
+                      color: selected
+                          ? const Color(0x26171512)
+                          : AppColors.cardShadow,
+                      blurRadius: selected ? 11 : 10,
+                      offset: const Offset(0, 3),
                     ),
                   ],
                 ),
@@ -1377,10 +1489,10 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                   children: [
                     Icon(
                       iconData,
-                      size: 22,
+                      size: 21,
                       color: selected
-                          ? AppTheme.obsidianDark
-                          : AppTheme.textDark,
+                          ? AppTheme.goldChampagne
+                          : const Color(0xFF4A4235),
                     ),
                     const SizedBox(height: 5),
                     LocalizedText(
@@ -1390,10 +1502,12 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 10.5,
+                        height: 1.12,
+                        letterSpacing: -0.1,
                         fontWeight:
-                            selected ? FontWeight.w800 : FontWeight.w600,
+                            selected ? FontWeight.w700 : FontWeight.w600,
                         color: selected
-                            ? AppTheme.obsidianDark
+                            ? AppTheme.goldChampagne
                             : AppTheme.textDark,
                       ),
                     ),
@@ -1407,8 +1521,10 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
     );
   }
 
-  Widget _buildProductCard(Product product) => CommerceProductCard(
+  Widget _buildProductCard(Product product, {bool compact = false}) =>
+      CommerceProductCard(
         product: product,
+        compact: compact,
         quantity: _cart[product.id]?.quantity ?? 0,
         isFavorite: _favorites.contains(product.id),
         onToggleFavorite: () => _toggleFavorite(product),
@@ -1736,19 +1852,69 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
       ),
       bottomNavigationBar: _buildBottomNavigation(),
       floatingActionButton: _cart.isNotEmpty
-          ? FloatingActionButton.extended(
-              heroTag: 'chamae_cart_button',
-              tooltip: 'Carrinho',
-              elevation: 6,
-              backgroundColor: AppTheme.primaryYellow,
-              foregroundColor: Colors.black,
-              onPressed: _openCart,
-              icon: const Icon(Icons.shopping_bag_rounded),
-              label: LocalizedText(
-                '$_totalItemsCount • ${_formatMoney(_subtotalPrice)}',
-                style: const TextStyle(
-                  fontWeight: FontWeight.w900,
-                  fontSize: 11,
+          ? Hero(
+              tag: 'chamae_cart_button',
+              child: Semantics(
+                button: true,
+                label: localizedLabel(context, 'Carrinho'),
+                child: Tooltip(
+                  message: localizedLabel(context, 'Carrinho'),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      gradient: CustomerVisual.obsidian,
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        color: AppColors.borderGoldMetallic,
+                        width: 1.2,
+                      ),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x3D11100E),
+                          blurRadius: 18,
+                          offset: Offset(0, 8),
+                        ),
+                        BoxShadow(
+                          color: Color(0x1EC89F3D),
+                          blurRadius: 10,
+                          offset: Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: _openCart,
+                        borderRadius: BorderRadius.circular(22),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 13,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.shopping_bag_rounded,
+                                color: AppTheme.primaryYellow,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 9),
+                              LocalizedText(
+                                '$_totalItemsCount • ${_formatMoney(_subtotalPrice)}',
+                                style: const TextStyle(
+                                  color: AppTheme.goldBright,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.1,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             )

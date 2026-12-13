@@ -1,4 +1,5 @@
-import 'package:chamae_delivery/main_staging.dart' show initializeCustomerStagingSession;
+import 'package:chamae_delivery/main_staging.dart'
+    show initializeCustomerStagingSession;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:chamae_delivery/core/journey_estimate.dart';
@@ -62,13 +63,20 @@ void main() {
             })));
     await tester.pump();
     await tester.pump(const Duration(seconds: 2));
-    expect(find.textContaining('não é GPS real'), findsOneWidget);
-    expect(find.textContaining('não confirma chegada'), findsOneWidget);
+    expect(find.textContaining('Moto ilustrativa'), findsOneWidget);
+    expect(find.textContaining('aguardando localização em tempo real'),
+        findsOneWidget);
+    expect(find.textContaining('Entregador próximo ao endereço'), findsNothing);
     expect(find.textContaining('Estimativa excedida'), findsOneWidget);
     expect(progress, lessThanOrEqualTo(0.9));
     expect(requests, 1);
     await tester.pump(const Duration(seconds: 15));
     expect(requests, 1);
+    expect(
+        tester
+            .widget<CustomerJourneyMap>(find.byType(CustomerJourneyMap))
+            .status,
+        'Saiu para Entrega');
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets('terminal status hides map and triggers no request',
@@ -101,7 +109,9 @@ void main() {
     expect(find.textContaining('Moto ilustrativa'), findsNothing);
   });
 
-  test('staging entrypoint rejects missing explicit configuration before Firebase',()async{
-    await expectLater(initializeCustomerStagingSession(),throwsStateError);
+  test(
+      'staging entrypoint rejects missing explicit configuration before Firebase',
+      () async {
+    await expectLater(initializeCustomerStagingSession(), throwsStateError);
   });
 }

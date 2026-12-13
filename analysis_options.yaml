@@ -18,6 +18,19 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
+    - functions/**
+    - public/**
+    - codex-p0-worktree-20261118/**
+    - codex-stock-freshness-worktree-20261118/**
+    # Immutable rollback snapshots and partial delivery packages, not Dart apps.
+    # M132 package/README.md identifies its sources as already applied to lib/.
+    - tool/mission132-2026-12-07/**
+    # M141 original-file backups and audit evidence; never edit these copies.
+    - tool/mission141-2026-12-09/**
+    - tool/**/before/**
+    - tool/**/*.before/**
+    - tool/**/*.before.dart
+    - tool/**/*.before-*.dart
 
 linter:
   # The lint rules applied to this project can be customized in the

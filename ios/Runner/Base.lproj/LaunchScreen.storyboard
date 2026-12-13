@@ -16,16 +16,15 @@
                     <view key="view" contentMode="scaleToFill" id="Ze5-6b-2t3">
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                         <subviews>
-                            <imageView opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="scaleAspectFit" image="LaunchImage" translatesAutoresizingMaskIntoConstraints="NO" id="YRO-k0-Ey4">
+                            <imageView opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="scaleAspectFill" image="LaunchImage" translatesAutoresizingMaskIntoConstraints="NO" id="YRO-k0-Ey4">
                             </imageView>
                         </subviews>
-                        <color key="backgroundColor" red="0" green="0" blue="0" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
-                        <viewLayoutGuide key="safeArea" id="premium-safe-area"/>
+                        <color key="backgroundColor" red="0.99215686" green="0.84313725" blue="0.02745098" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
                         <constraints>
-                            <constraint firstItem="YRO-k0-Ey4" firstAttribute="leading" secondItem="premium-safe-area" secondAttribute="leading" id="premium-leading"/>
-                            <constraint firstItem="YRO-k0-Ey4" firstAttribute="trailing" secondItem="premium-safe-area" secondAttribute="trailing" id="premium-trailing"/>
-                            <constraint firstItem="YRO-k0-Ey4" firstAttribute="top" secondItem="premium-safe-area" secondAttribute="top" id="premium-top"/>
-                            <constraint firstItem="YRO-k0-Ey4" firstAttribute="bottom" secondItem="premium-safe-area" secondAttribute="bottom" id="premium-bottom"/>
+                            <constraint firstItem="YRO-k0-Ey4" firstAttribute="leading" secondItem="Ze5-6b-2t3" secondAttribute="leading" id="superview-leading"/>
+                            <constraint firstItem="YRO-k0-Ey4" firstAttribute="trailing" secondItem="Ze5-6b-2t3" secondAttribute="trailing" id="superview-trailing"/>
+                            <constraint firstItem="YRO-k0-Ey4" firstAttribute="top" secondItem="Ze5-6b-2t3" secondAttribute="top" id="superview-top"/>
+                            <constraint firstItem="YRO-k0-Ey4" firstAttribute="bottom" secondItem="Ze5-6b-2t3" secondAttribute="bottom" id="superview-bottom"/>
                         </constraints>
                     </view>
                 </viewController>

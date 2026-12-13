@@ -60,21 +60,32 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
-  testWidgets('unknown failures keep existing safe fallback and never complete',
-      (tester) async {
-    final repository =
-        RejectedAcceptance(StateError('private synthetic marker'));
-    var completed = false;
-    await showOnboarding(
-        tester, repository, 'pt', () => completed = true, () {});
-    await confirmAndSubmit(tester);
-    expect(find.textContaining('Não foi possível registrar o aceite'),
-        findsOneWidget);
-    expect(find.textContaining('conta exclusiva de Cliente'), findsNothing);
-    expect(find.textContaining('private synthetic marker'), findsNothing);
-    expect(completed, isFalse);
-    expect(repository.calls, 1);
-  });
+  for (final language in ['pt', 'es']) {
+    for (final error in [
+      StateError('private synthetic marker'),
+      FirebaseFunctionsException(
+          code: 'internal', message: 'private synthetic marker'),
+    ]) {
+      testWidgets(
+          'unknown ${error.runtimeType} failures stay private in $language',
+          (tester) async {
+        final repository = RejectedAcceptance(error);
+        var completed = false;
+        await showOnboarding(
+            tester, repository, language, () => completed = true, () {});
+        await confirmAndSubmit(tester);
+        expect(
+            find.textContaining(language == 'es'
+                ? 'No se pudo registrar la aceptación'
+                : 'Não foi possível registrar o aceite'),
+            findsOneWidget);
+        expect(find.textContaining('conta exclusiva de Cliente'), findsNothing);
+        expect(find.textContaining('private synthetic marker'), findsNothing);
+        expect(completed, isFalse);
+        expect(repository.calls, 1);
+      });
+    }
+  }
 }
 
 Future<void> showOnboarding(WidgetTester tester, FlowOnboarding repository,

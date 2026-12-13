@@ -80,21 +80,13 @@ class _CustomerOnboardingScreenState extends State<CustomerOnboardingScreen> {
       if (mounted) widget.onComplete();
     } catch (error) {
       if (mounted) {
-        String message;
+        var message = context.l10n.ui25;
         if (error is FirebaseFunctionsException) {
           if (error.code == 'permission-denied') {
             message = Localizations.localeOf(context).languageCode == 'es'
                 ? 'Esta cuenta no tiene permiso para el registro de Cliente. Salga e ingrese con una cuenta exclusiva de Cliente. Si el problema persiste, contacte al soporte (${error.code}).'
                 : 'Esta conta não tem permissão para o cadastro de Cliente. Saia e entre com uma conta exclusiva de Cliente. Se o bloqueio persistir, contate o suporte (${error.code}).';
-          } else {
-            final detail = (error.message ?? '').trim();
-            message = detail.isEmpty
-                ? 'Não foi possível registrar o aceite (${error.code}).'
-                : 'Não foi possível registrar o aceite (${error.code}: $detail).';
           }
-        } else {
-          message =
-              'Não foi possível registrar o aceite (${error.runtimeType}: $error).';
         }
         setState(() => _error = message);
       }

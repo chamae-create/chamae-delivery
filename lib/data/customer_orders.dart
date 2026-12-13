@@ -20,9 +20,25 @@ class CustomerOrders {
     'concluído',
     'concluido',
     'entregue',
+    'delivered',
     'cancelado',
     'cancelada',
+    'cancelled',
+    'canceled',
+    'rejeitado',
+    'rejeitada',
+    'recusado',
+    'recusada',
+    'rejected',
   };
+
+  static bool isTerminalOrRejectedOrder(Map<String, dynamic> data) {
+    final status = (data['status'] ?? 'Novo').toString().trim().toLowerCase();
+    if (_terminalStatuses.contains(status)) return true;
+    final finStatus =
+        data['financialValidationStatus']?.toString().trim().toLowerCase();
+    return finStatus == 'rejected';
+  }
 
   /// Watches active (non-terminal) orders owned by the signed-in customer.
   Stream<List<Map<String, dynamic>>> watchActiveOrders() {
@@ -61,9 +77,7 @@ class CustomerOrders {
                 for (final doc in snapshot.docs) {
                   final data = doc.data();
                   if (data['customerUid'] != uid) continue;
-                  final status =
-                      (data['status'] ?? 'Novo').toString().trim().toLowerCase();
-                  if (_terminalStatuses.contains(status)) continue;
+                  if (isTerminalOrRejectedOrder(data)) continue;
                   active.add({...data, '_documentId': doc.id});
                 }
                 active.sort((a, b) {

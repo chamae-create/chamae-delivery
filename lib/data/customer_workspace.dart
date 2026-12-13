@@ -51,11 +51,14 @@ class FirebaseCustomerWorkspace implements CustomerWorkspace {
     DocumentSnapshot<Map<String, dynamic>> doc;
     try {
       final data = await initializeCustomerDocument(
-              _ref, uid, {'addresses': [], 'cart': []})
-          .timeout(const Duration(seconds: 8));
+        _ref,
+        uid,
+        {'addresses': [], 'cart': []},
+      ).timeout(const Duration(seconds: 12));
       _check();
       return data;
-    } on TimeoutException {
+    } catch (error) {
+      if (!isTransientCustomerNetworkError(error)) rethrow;
       doc = await _ref.get(const GetOptions(source: Source.cache));
     }
     _check();

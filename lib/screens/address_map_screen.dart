@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../data/customer_location.dart';
+import '../data/delivery_quote.dart' show inferBorderCountryCode;
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import '../data/reverse_geocode.dart';
 
@@ -142,23 +143,13 @@ class _AddressMapScreenState extends State<AddressMapScreen> {
   static const String _unidentifiedAddressPlaceholder =
       'Endereço não identificado';
 
-  String _inferCountryCode(String text, LatLng location) {
-    final normalized = text.toLowerCase();
-    if (normalized.contains('pedro juan') ||
-        normalized.contains('paraguay') ||
-        normalized.contains('paraguai') ||
-        normalized.contains('amambay')) {
-      return 'PY';
-    }
-    if (normalized.contains('ponta porã') ||
-        normalized.contains('ponta pora') ||
-        normalized.contains('brasil') ||
-        normalized.contains('brazil')) {
-      return 'BR';
-    }
-    // Ponta Porã lies roughly east of -55.735; Pedro Juan Caballero west of it.
-    return location.longitude < -55.735 ? 'PY' : 'BR';
-  }
+  String _inferCountryCode(String text, LatLng location) =>
+      inferBorderCountryCode(
+        latitude: location.latitude,
+        longitude: location.longitude,
+        text: text,
+        city: _city,
+      );
 
   bool get _hasPlaceholderAddress =>
       _addressText == _loadingAddressPlaceholder ||

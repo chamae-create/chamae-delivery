@@ -7,7 +7,6 @@ import '../widgets/store_hours_builder.dart';
 import '../widgets/product_image.dart';
 
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
@@ -145,7 +144,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   @override
   void initState() {
     super.initState();
-    _deliveryAddress = widget.deliveryAddress;
+    _deliveryAddress = normalizeBorderDestination(widget.deliveryAddress);
     _deliveryCountry = _supportedCountry(_deliveryAddress.countryCode);
     _selectedCurrency = 'BRL';
     _nameCtrl.text = UserSession.fullName;
@@ -224,9 +223,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       ),
     );
     if (!mounted || address == null) return;
+    final normalized = normalizeBorderDestination(address);
     setState(() {
-      _deliveryAddress = address;
-      _deliveryCountry = _supportedCountry(address.countryCode);
+      _deliveryAddress = normalized;
+      _deliveryCountry = _supportedCountry(normalized.countryCode);
       _quote = null;
       _paymentParts.clear();
       _cashPaidCtrl.clear();
@@ -238,94 +238,24 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     await _refreshQuote();
   }
 
-  static const double _storeOriginLatitude = -22.5361;
-  static const double _storeOriginLongitude = -55.7256;
-  static const double _defaultFallbackDistanceMeters = 1500.0;
-
-  double _haversineMeters(
-    double lat1,
-    double lng1,
-    double lat2,
-    double lng2,
-  ) {
-    const earthRadiusMeters = 6371000.0;
-    final dLat = (lat2 - lat1) * math.pi / 180.0;
-    final dLng = (lng2 - lng1) * math.pi / 180.0;
-    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
-        math.cos(lat1 * math.pi / 180.0) *
-            math.cos(lat2 * math.pi / 180.0) *
-            math.sin(dLng / 2) *
-            math.sin(dLng / 2);
-    final c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
-    return earthRadiusMeters * c;
-  }
-
-  String _deterministicHexId(String seed) {
-    final bytes = seed.codeUnits;
-    final out = StringBuffer();
-    var h1 = 0x811c9dc5;
-    var h2 = 0x9e3779b9;
-    for (var i = 0; i < 16; i++) {
-      for (final b in bytes) {
-        h1 = ((h1 ^ (b + i)) * 0x01000193) & 0xffffffff;
-        h2 = ((h2 + (b << (i % 8))) * 0x45d9f3b) & 0xffffffff;
-      }
-      out.write((h1 ^ h2).toRadixString(16).padLeft(8, '0').substring(0, 4));
-    }
-    return out.toString().substring(0, 64);
-  }
-
-  DeliveryQuote _buildFallbackQuote(DeliveryAddress destination) {
-    final hasDistinctPoint = destination.hasCoordinates &&
-        ((destination.latitude - _storeOriginLatitude).abs() > 0.0001 ||
-            (destination.longitude - _storeOriginLongitude).abs() > 0.0001);
-    final rawDistance = hasDistinctPoint
-        ? _haversineMeters(
-            _storeOriginLatitude,
-            _storeOriginLongitude,
-            destination.latitude,
-            destination.longitude,
-          )
-        : _defaultFallbackDistanceMeters;
-    final distanceMeters = rawDistance.clamp(0.0, 14500.0);
-    final double fee;
-    if (distanceMeters <= 1000) {
-      fee = 7.0;
-    } else if (distanceMeters <= 1500) {
-      fee = 8.0;
-    } else if (distanceMeters <= 2000) {
-      fee = 9.0;
-    } else if (distanceMeters <= 2500) {
-      fee = 10.0;
-    } else if (distanceMeters <= 3000) {
-      fee = 11.0;
-    } else if (distanceMeters <= 3500) {
-      fee = 12.0;
-    } else if (distanceMeters <= 6000) {
-      fee = 13.0;
-    } else if (distanceMeters <= 9000) {
-      fee = 15.0;
-    } else {
-      fee = 18.0;
-    }
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final seed =
-        '${destination.latitude}|${destination.longitude}|${destination.countryCode}|${destination.addressText}|$nowMs';
-    return DeliveryQuote(
-      fee,
-      _deterministicHexId(seed),
-      'routeBands',
-      distanceMeters: distanceMeters.roundToDouble(),
-      version: 'staging-local-fallback-v1',
-      routingProvider: 'local_haversine_fallback',
-      quotedAtMs: nowMs,
-      expiresAtMs: nowMs + const Duration(minutes: 15).inMilliseconds,
-    );
-  }
-
   void _applyQuote(DeliveryAddress destination, DeliveryQuote value) {
-    _quoteCache.remember(destination, value);
+    var resolvedDestination = destination;
+    final verifiedCountry = _supportedCountry(value.verifiedCountryCode);
+    if (verifiedCountry != null &&
+        verifiedCountry != resolvedDestination.countryCode) {
+      resolvedDestination = resolvedDestination.copyWith(
+        countryCode: verifiedCountry,
+      );
+    }
+    _quoteCache.remember(resolvedDestination, value);
     setState(() {
+      if (verifiedCountry != null) {
+        _deliveryAddress = resolvedDestination;
+        _deliveryCountry = verifiedCountry;
+        if (_deliveryCountry != 'BR' && _paymentMethod == 'Maquininha') {
+          _paymentMethod = 'PIX';
+        }
+      }
       _quote = value;
       _quoteError = null;
     });
@@ -380,31 +310,20 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       if (mounted &&
           generation == _quoteGeneration &&
           identical(destination, _deliveryAddress)) {
-        final isOutOfRange = error.message.contains('fora da área');
-        if (widget.quoter == null &&
-            Firebase.apps.isNotEmpty &&
-            !isOutOfRange) {
-          _applyQuote(destination, _buildFallbackQuote(destination));
-        } else {
-          setState(() {
-            _quote = null;
-            _quoteError = error.message;
-          });
-        }
+        setState(() {
+          _quote = null;
+          _quoteError = error.message;
+        });
       }
     } catch (_) {
       if (mounted &&
           generation == _quoteGeneration &&
           identical(destination, _deliveryAddress)) {
-        if (widget.quoter == null && Firebase.apps.isNotEmpty) {
-          _applyQuote(destination, _buildFallbackQuote(destination));
-        } else {
-          setState(() {
-            _quote = null;
-            _quoteError =
-                'Não foi possível calcular a entrega agora. Tente novamente.';
-          });
-        }
+        setState(() {
+          _quote = null;
+          _quoteError =
+              'Não foi possível calcular a entrega agora. Tente novamente.';
+        });
       }
     } finally {
       if (mounted && generation == _quoteGeneration) {
@@ -1083,7 +1002,22 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     'delivered',
     'cancelado',
     'cancelada',
+    'cancelled',
+    'canceled',
+    'rejeitado',
+    'rejeitada',
+    'recusado',
+    'recusada',
+    'rejected',
   };
+
+  bool _isTerminalOrRejectedOrder(Map<String, dynamic> data) {
+    final status = (data['status'] ?? 'Novo').toString().trim().toLowerCase();
+    if (_terminalOrderStatuses.contains(status)) return true;
+    final finStatus =
+        data['financialValidationStatus']?.toString().trim().toLowerCase();
+    return finStatus == 'rejected';
+  }
 
   Future<_CreatedOrder> _criarPedidoDocumento({
     required bool aguardandoPix,
@@ -1126,12 +1060,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 .timeout(const Duration(seconds: 8));
             existsOnServer = existingPending.exists;
             if (existingPending.exists) {
-              final pendingStatus =
-                  (existingPending.data()?['status'] ?? 'Novo')
-                      .toString()
-                      .trim()
-                      .toLowerCase();
-              if (_terminalOrderStatuses.contains(pendingStatus)) {
+              if (_isTerminalOrRejectedOrder(
+                existingPending.data() ?? const <String, dynamic>{},
+              )) {
                 staleTerminal = true;
                 _writeStage = '[workspace]';
                 await _workspace!.save({'pending': null});
@@ -1194,9 +1125,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             .get()
             .timeout(const Duration(seconds: 8));
         for (final doc in existing.docs) {
-          final status =
-              (doc.data()['status'] ?? 'Novo').toString().trim().toLowerCase();
-          if (!_terminalOrderStatuses.contains(status)) {
+          if (!_isTerminalOrRejectedOrder(doc.data())) {
             if (mounted) {
               setState(
                   () => _activeOrder = {...doc.data(), '_documentId': doc.id});
@@ -1333,35 +1262,35 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           final issue = cartItemIssue(item, product.data());
           if (issue != null) throw StateError(issue);
         }
-        final destination = DeliveryAddress.fromMap(
-          Map<String, dynamic>.from(payload['deliveryAddress']),
+        var destination = normalizeBorderDestination(
+          DeliveryAddress.fromMap(
+            Map<String, dynamic>.from(payload['deliveryAddress']),
+          ),
         );
+        DeliveryQuote? current = _quoteCache.forDestination(destination);
+        current ??= await (widget.quoter ?? FirebaseDeliveryQuoter()).quote(
+          destination,
+        );
+        final verifiedCountry = _supportedCountry(current.verifiedCountryCode);
+        if (verifiedCountry != null &&
+            verifiedCountry != destination.countryCode) {
+          destination = destination.copyWith(countryCode: verifiedCountry);
+          final updatedAddr =
+              Map<String, dynamic>.from(payload['deliveryAddress'] as Map);
+          updatedAddr['countryCode'] = verifiedCountry;
+          updatedAddr['country'] = verifiedCountry;
+          payload['deliveryAddress'] = updatedAddr;
+          if (verifiedCountry != 'BR' &&
+              payload['paymentMethod'].toString().startsWith('Maquininha')) {
+            throw StateError(
+              'Cartão na entrega não está disponível para endereços no Paraguai. Selecione PIX ou Dinheiro.',
+            );
+          }
+        }
         await _checkEligibility(
           destination.countryCode,
           rows.map((row) => row['id'] as String).toList(),
         );
-        DeliveryQuote? current = _quoteCache.forDestination(destination);
-        if (current == null) {
-          try {
-            current = await (widget.quoter ?? FirebaseDeliveryQuoter()).quote(
-              destination,
-            );
-          } on DeliveryQuoteException catch (error) {
-            if (widget.quoter == null &&
-                Firebase.apps.isNotEmpty &&
-                !error.message.contains('fora da área')) {
-              current = _buildFallbackQuote(destination);
-            } else {
-              rethrow;
-            }
-          } catch (_) {
-            if (widget.quoter == null && Firebase.apps.isNotEmpty) {
-              current = _buildFallbackQuote(destination);
-            } else {
-              rethrow;
-            }
-          }
-        }
         if (!current.isFresh()) {
           throw StateError('Cotacao expirada. O pedido nao foi enviado.');
         }
@@ -2244,11 +2173,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                     children: [
                                       Icon(Icons.person_outline, size: 18),
                                       SizedBox(width: 6),
-                                      LocalizedText(
-                                        'Dados para entrega',
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w800,
+                                      Expanded(
+                                        child: LocalizedText(
+                                          'Dados para entrega',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w800,
+                                          ),
                                         ),
                                       ),
                                     ],

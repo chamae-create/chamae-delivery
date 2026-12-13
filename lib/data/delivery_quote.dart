@@ -1,12 +1,92 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'dart:math';
+
 import 'package:cloud_functions/cloud_functions.dart';
+import 'package:flutter/foundation.dart';
+
 import '../core/models.dart';
 
 class DeliveryQuoteException implements Exception {
   final String message;
   const DeliveryQuoteException(this.message);
+}
+
+bool isWithinTwinCityBorderRegion(double latitude, double longitude) =>
+    latitude.isFinite &&
+    longitude.isFinite &&
+    latitude >= -22.85 &&
+    latitude <= -22.20 &&
+    longitude >= -56.05 &&
+    longitude <= -55.40;
+
+String inferBorderCountryCode({
+  required double latitude,
+  required double longitude,
+  String text = '',
+  String city = '',
+}) {
+  final normalized = '${city.trim()} ${text.trim()}'.toLowerCase();
+  if (normalized.contains('pedro juan') ||
+      normalized.contains('pjc') ||
+      normalized.contains('paraguay') ||
+      normalized.contains('paraguai') ||
+      normalized.contains('amambay')) {
+    return 'PY';
+  }
+  if (normalized.contains('ponta porã') ||
+      normalized.contains('ponta pora') ||
+      normalized.contains('mato grosso do sul') ||
+      normalized.contains('brasil') ||
+      normalized.contains('brazil')) {
+    return 'BR';
+  }
+  // Diagonal approximation of Linha Internacional (Av. Internacional / Dr. Francia)
+  // separating Ponta Porã (east, BR) and Pedro Juan Caballero (west, PY).
+  final borderLongitude = -55.7342 + (latitude - (-22.5360)) * (-0.82);
+  return longitude < borderLongitude ? 'PY' : 'BR';
+}
+
+DeliveryAddress normalizeBorderDestination(DeliveryAddress destination) {
+  final raw = destination.countryCode?.trim();
+  if (raw == null || raw.isEmpty) {
+    return destination;
+  }
+  final upper = raw.toUpperCase();
+  if (upper == 'BR' || upper == 'PY') {
+    return upper == destination.countryCode
+        ? destination
+        : destination.copyWith(countryCode: upper);
+  }
+  final lower = raw.toLowerCase();
+  if (lower == 'brasil' || lower == 'brazil') {
+    return destination.copyWith(countryCode: 'BR');
+  }
+  if (lower == 'paraguai' || lower == 'paraguay') {
+    return destination.copyWith(countryCode: 'PY');
+  }
+  return destination;
+}
+
+DeliveryAddress resolveBorderDestinationForQuote(DeliveryAddress destination) {
+  final normalized = normalizeBorderDestination(destination);
+  if (normalized.countryCode == 'BR' || normalized.countryCode == 'PY') {
+    return normalized;
+  }
+  if (normalized.confirmed &&
+      normalized.hasCoordinates &&
+      isWithinTwinCityBorderRegion(
+        normalized.latitude,
+        normalized.longitude,
+      )) {
+    final inferred = inferBorderCountryCode(
+      latitude: normalized.latitude,
+      longitude: normalized.longitude,
+      text: normalized.addressText,
+      city: normalized.city,
+    );
+    return normalized.copyWith(countryCode: inferred);
+  }
+  return normalized;
 }
 
 class DeliveryQuote {
@@ -16,12 +96,19 @@ class DeliveryQuote {
   final double? distanceMeters;
   final String? version, routingProvider;
   final int? quotedAtMs, expiresAtMs;
-  const DeliveryQuote(this.fee, this.id, this.mode,
-      {this.distanceMeters,
-      this.version,
-      this.routingProvider,
-      this.quotedAtMs,
-      this.expiresAtMs});
+  final String? verifiedCountryCode;
+
+  const DeliveryQuote(
+    this.fee,
+    this.id,
+    this.mode, {
+    this.distanceMeters,
+    this.version,
+    this.routingProvider,
+    this.quotedAtMs,
+    this.expiresAtMs,
+    this.verifiedCountryCode,
+  });
 
   bool isFresh({int? nowMs}) =>
       mode == 'routeBands' &&
@@ -40,7 +127,7 @@ class DeliveryQuote {
       expiresAtMs! > quotedAtMs! &&
       expiresAtMs! > (nowMs ?? DateTime.now().millisecondsSinceEpoch);
 
-  factory DeliveryQuote.fromMap(dynamic data) {
+  factory DeliveryQuote.fromMap(dynamic data, {String? verifiedCountryCode}) {
     if (data is! Map) throw StateError('Cotação de entrega incompleta.');
     final fee = data['deliveryFee'];
     final distance = data['distanceMeters'];
@@ -67,12 +154,17 @@ class DeliveryQuote {
         expires <= DateTime.now().millisecondsSinceEpoch) {
       throw StateError('Cotação de entrega inválida ou expirada.');
     }
-    return DeliveryQuote(fee.toDouble(), data['quoteId'], 'routeBands',
-        distanceMeters: distance.toDouble(),
-        version: data['version'],
-        routingProvider: data['routingProvider'],
-        quotedAtMs: created,
-        expiresAtMs: expires);
+    return DeliveryQuote(
+      fee.toDouble(),
+      data['quoteId'],
+      'routeBands',
+      distanceMeters: distance.toDouble(),
+      version: data['version'],
+      routingProvider: data['routingProvider'],
+      quotedAtMs: created,
+      expiresAtMs: expires,
+      verifiedCountryCode: verifiedCountryCode,
+    );
   }
 }
 
@@ -111,106 +203,108 @@ abstract class DeliveryQuoter {
 }
 
 class FirebaseDeliveryQuoter implements DeliveryQuoter {
-  static const double _storeOriginLatitude = -22.535401;
-  static const double _storeOriginLongitude = -55.730128;
+  static const Set<String> _transientCodes = {
+    'unavailable',
+    'deadline-exceeded',
+    'aborted',
+    'internal',
+  };
 
-  static double _haversineMeters(
-    double lat1,
-    double lng1,
-    double lat2,
-    double lng2,
-  ) {
-    const earthRadiusMeters = 6371000.0;
-    final dLat = (lat2 - lat1) * pi / 180.0;
-    final dLng = (lng2 - lng1) * pi / 180.0;
-    final a = sin(dLat / 2) * sin(dLat / 2) +
-        cos(lat1 * pi / 180.0) *
-            cos(lat2 * pi / 180.0) *
-            sin(dLng / 2) *
-            sin(dLng / 2);
-    final c = 2 * atan2(sqrt(a), sqrt(1 - a));
-    return earthRadiusMeters * c;
-  }
+  static String _newRequestId() => List.generate(
+        24,
+        (_) => Random.secure().nextInt(16).toRadixString(16),
+      ).join();
 
-  static DeliveryQuote _haversineFallback(DeliveryAddress destination) {
-    final rawDistance = destination.hasCoordinates
-        ? _haversineMeters(
-            _storeOriginLatitude,
-            _storeOriginLongitude,
-            destination.latitude,
-            destination.longitude,
-          )
-        : 2000.0;
-    if (rawDistance > 14500.0) {
-      throw const DeliveryQuoteException(
-          'Este endereço está fora da área de entrega disponível no momento.');
+  Future<HttpsCallableResult<dynamic>> _callServer(
+    DeliveryAddress target,
+  ) async {
+    var attempt = 0;
+    while (true) {
+      attempt++;
+      final requestId = _newRequestId();
+      try {
+        return await FirebaseFunctions.instanceFor(
+          region: 'southamerica-east1',
+        ).httpsCallable('chamaeCotarEntrega').call({
+          'destination': target.toMap(),
+          'requestId': requestId,
+        }).timeout(const Duration(seconds: 30));
+      } on TimeoutException {
+        if (attempt >= 2) {
+          throw const DeliveryQuoteException(
+            'Não foi possível calcular a entrega agora. Confira sua conexão e tente novamente.',
+          );
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+      } on FirebaseFunctionsException catch (error) {
+        if (attempt < 2 &&
+            _transientCodes.contains(error.code.trim().toLowerCase())) {
+          await Future<void>.delayed(const Duration(milliseconds: 450));
+          continue;
+        }
+        rethrow;
+      }
     }
-    final distanceMeters = rawDistance.clamp(0.0, 14500.0);
-    final double fee;
-    if (distanceMeters <= 1000) {
-      fee = 7.0;
-    } else if (distanceMeters <= 1500) {
-      fee = 8.0;
-    } else if (distanceMeters <= 2000) {
-      fee = 9.0;
-    } else if (distanceMeters <= 2500) {
-      fee = 10.0;
-    } else if (distanceMeters <= 3000) {
-      fee = 11.0;
-    } else if (distanceMeters <= 3500) {
-      fee = 12.0;
-    } else if (distanceMeters <= 6000) {
-      fee = 13.0;
-    } else if (distanceMeters <= 9000) {
-      fee = 15.0;
-    } else {
-      fee = 18.0;
-    }
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final id = List.generate(64, (i) => ((nowMs + i) % 16).toRadixString(16))
-        .join();
-    return DeliveryQuote(
-      fee,
-      id,
-      'routeBands',
-      distanceMeters: distanceMeters.roundToDouble(),
-      version: 'haversine-fallback-v1',
-      routingProvider: 'local_haversine_fallback',
-      quotedAtMs: nowMs,
-      expiresAtMs: nowMs + const Duration(minutes: 15).inMilliseconds,
-    );
   }
 
   @override
   Future<DeliveryQuote> quote(DeliveryAddress destination) async {
-    final requestId =
-        List.generate(24, (_) => Random.secure().nextInt(16).toRadixString(16))
-            .join();
-    dynamic result;
+    final normalized = resolveBorderDestinationForQuote(destination);
     try {
-      result = await FirebaseFunctions.instanceFor(region: 'southamerica-east1')
-          .httpsCallable('chamaeCotarEntrega')
-          .call({
-        'destination': destination.toMap(),
-        'requestId': requestId
-      }).timeout(const Duration(seconds: 40));
+      final result = await _callServer(normalized);
+      return DeliveryQuote.fromMap(
+        result.data,
+        verifiedCountryCode: normalized.countryCode,
+      );
+    } on DeliveryQuoteException {
+      rethrow;
     } on FirebaseFunctionsException catch (error) {
       final details = error.details;
-      if (details is Map && details['reason'] == 'OUT_OF_RANGE') {
+      final reason = details is Map ? details['reason']?.toString() : null;
+      if (reason == 'OUT_OF_RANGE') {
         throw const DeliveryQuoteException(
-            'Este endereço está fora da área de entrega disponível no momento.');
+          'Este endereço está fora da área de entrega disponível no momento.',
+        );
       }
-      if (error.code == 'permission-denied' || error.code == 'unauthenticated') {
-        throw DeliveryQuoteException(deliveryQuoteErrorMessage(error));
+      // On the Ponta Porã (BR) / Pedro Juan Caballero (PY) border street,
+      // device geocoding can guess the opposite side of Linha Internacional
+      // compared to server-side Google Geocoding v4. Reconcile once with the
+      // alternate twin-city country so server quote & order stay 100% aligned.
+      if (reason == 'DESTINATION_COUNTRY_UNVERIFIED' &&
+          normalized.confirmed &&
+          normalized.hasCoordinates &&
+          ['BR', 'PY'].contains(normalized.countryCode) &&
+          isWithinTwinCityBorderRegion(
+            normalized.latitude,
+            normalized.longitude,
+          )) {
+        final altCountry = normalized.countryCode == 'PY' ? 'BR' : 'PY';
+        try {
+          final reconciled = await _callServer(
+            normalized.copyWith(countryCode: altCountry),
+          );
+          return DeliveryQuote.fromMap(
+            reconciled.data,
+            verifiedCountryCode: altCountry,
+          );
+        } on FirebaseFunctionsException catch (retryError) {
+          final retryDetails = retryError.details;
+          if (retryDetails is Map &&
+              retryDetails['reason'] == 'OUT_OF_RANGE') {
+            throw const DeliveryQuoteException(
+              'Este endereço está fora da área de entrega disponível no momento.',
+            );
+          }
+          debugPrint(
+            'chamaeCotarEntrega border retry failed (${retryError.code}): ${retryError.message}',
+          );
+        } catch (retryError) {
+          debugPrint('chamaeCotarEntrega border retry failed: $retryError');
+        }
       }
-      debugPrint(
-          'chamaeCotarEntrega fallback (${error.code}): ${error.message}');
-      return _haversineFallback(destination);
-    } catch (error) {
-      debugPrint('chamaeCotarEntrega fallback: $error');
-      return _haversineFallback(destination);
+      debugPrint('chamaeCotarEntrega error (${error.code}): ${error.message}');
+      throw DeliveryQuoteException(deliveryQuoteErrorMessage(error));
     }
-    return DeliveryQuote.fromMap(result.data);
   }
 }
 
@@ -241,33 +335,44 @@ class DeliveryQuoteController extends ChangeNotifier {
     if (_disposed) return;
     final generation = ++_generation;
     _expiry?.cancel();
-    destination = address;
+    final normalized = normalizeBorderDestination(address);
+    destination = normalized;
     value = null;
     error = null;
     loading = true;
     notifyListeners();
     try {
-      if (!address.confirmed ||
-          !address.hasCoordinates ||
-          !['BR', 'PY'].contains(address.countryCode)) {
+      if (!normalized.confirmed ||
+          !normalized.hasCoordinates ||
+          !['BR', 'PY'].contains(normalized.countryCode)) {
         throw const DeliveryQuoteException('Confirme o destino da entrega.');
       }
-      final result = await quoter.quote(address);
+      final result = await quoter.quote(normalized);
       if (_disposed || generation != _generation) return;
       if (!result.isFresh()) {
         throw const DeliveryQuoteException(
-            'Cotacao expirada. Calcule a entrega novamente.');
+          'Cotacao expirada. Calcule a entrega novamente.',
+        );
+      }
+      if (result.verifiedCountryCode != null &&
+          ['BR', 'PY'].contains(result.verifiedCountryCode)) {
+        destination = normalized.copyWith(
+          countryCode: result.verifiedCountryCode,
+        );
       }
       value = result;
       _expiry = Timer(
-          Duration(
-              milliseconds: result.expiresAtMs! -
-                  DateTime.now().millisecondsSinceEpoch), () {
-        if (generation != _generation) return;
-        value = null;
-        error = 'Cotacao expirada. Calcule a entrega novamente.';
-        notifyListeners();
-      });
+        Duration(
+          milliseconds:
+              result.expiresAtMs! - DateTime.now().millisecondsSinceEpoch,
+        ),
+        () {
+          if (generation != _generation) return;
+          value = null;
+          error = 'Cotacao expirada. Calcule a entrega novamente.';
+          notifyListeners();
+        },
+      );
     } catch (e) {
       if (_disposed || generation != _generation) return;
       error = e is DeliveryQuoteException
@@ -291,16 +396,25 @@ class DeliveryQuoteController extends ChangeNotifier {
 }
 
 // Public error categories only; never surface provider messages or request data.
-String deliveryQuoteErrorMessage(FirebaseFunctionsException error) =>
-    switch (error.code) {
-      'permission-denied' =>
-        'Esta conta não está autorizada a calcular a entrega. Contate o suporte.',
-      'unauthenticated' =>
-        'Entre novamente na sua conta para calcular a entrega.',
-      'resource-exhausted' =>
-        'Limite de cotações atingido. Aguarde antes de tentar novamente.',
-      'failed-precondition' =>
-        'A entrega está indisponível no momento. Tente novamente ou contate o suporte.',
-      _ =>
-        'Não foi possível calcular a entrega agora. Confira sua conexão e tente novamente.',
-    };
+String deliveryQuoteErrorMessage(FirebaseFunctionsException error) {
+  final details = error.details;
+  final reason = details is Map ? details['reason']?.toString() : null;
+  if (reason == 'OUT_OF_RANGE') {
+    return 'Este endereço está fora da área de entrega disponível no momento.';
+  }
+  if (reason == 'DESTINATION_COUNTRY_UNVERIFIED') {
+    return 'Não foi possível calcular a entrega agora. Tente novamente.';
+  }
+  return switch (error.code) {
+    'permission-denied' =>
+      'Esta conta não está autorizada a calcular a entrega. Contate o suporte.',
+    'unauthenticated' =>
+      'Entre novamente na sua conta para calcular a entrega.',
+    'resource-exhausted' =>
+      'Limite de cotações atingido. Aguarde antes de tentar novamente.',
+    'failed-precondition' =>
+      'Não foi possível calcular a entrega agora. Tente novamente.',
+    _ =>
+      'Não foi possível calcular a entrega agora. Confira sua conexão e tente novamente.',
+  };
+}

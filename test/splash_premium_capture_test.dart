@@ -71,20 +71,17 @@ void main() {
       await tester.runAsync(() => precacheImage(
           tester.widget<Image>(find.byType(Image)).image,
           tester.element(find.byType(Image))));
-      await tester.pump(const Duration(milliseconds: 520));
+      await tester.pump(const Duration(milliseconds: 2450));
       final image = tester.widget<Image>(find.byType(Image));
-      expect(image.fit, BoxFit.contain);
+      expect(image.fit, BoxFit.cover);
       expect(
           tester
               .widget<ScaleTransition>(find.byType(ScaleTransition).first)
               .scale
               .value,
           1);
-      final fitted = applyBoxFit(BoxFit.contain, SplashScreen.artworkSize,
-          Size(size.width, size.height - 48));
-      expect(fitted.source, SplashScreen.artworkSize);
-      expect(fitted.destination.width, lessThanOrEqualTo(size.width));
-      expect(fitted.destination.height, lessThanOrEqualTo(size.height - 48));
+      final rect = tester.getRect(find.byType(Image));
+      expect(rect, Offset.zero & size);
       expect(tester.takeException(), isNull);
       if (const bool.fromEnvironment('SPRINT100_CAPTURE')) {
         await tester.runAsync(() async {

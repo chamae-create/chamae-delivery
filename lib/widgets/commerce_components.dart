@@ -31,10 +31,10 @@ class CommerceHeader extends StatelessWidget {
             decoration: const BoxDecoration(
               color: AppTheme.lightBg,
               border: Border(
-                bottom: BorderSide(color: AppColors.borderLight, width: 1),
+                bottom: BorderSide(color: AppColors.borderSubtle, width: 1),
               ),
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
             child: Row(
               children: [
                 Image.asset(
@@ -56,9 +56,9 @@ class CommerceHeader extends StatelessWidget {
                         child: Row(
                           children: [
                             const Icon(
-                              Icons.location_on_rounded,
-                              color: AppTheme.primaryYellow,
-                              size: 21,
+                              Icons.location_on_outlined,
+                              color: AppTheme.goldDeep,
+                              size: 20,
                             ),
                             const SizedBox(width: 5),
                             Expanded(
@@ -76,8 +76,10 @@ class CommerceHeader extends StatelessWidget {
                                           ? 'Entregar en'
                                           : 'Entregar em',
                                       style: const TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700),
+                                        fontSize: 11,
+                                        color: AppTheme.textDark,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
                                   LocalizedText(
                                     address?.isNotEmpty == true
@@ -95,7 +97,11 @@ class CommerceHeader extends StatelessWidget {
                               ),
                             ),
                             if (onAddress != null)
-                              const Icon(Icons.expand_more, size: 16),
+                              const Icon(
+                                Icons.expand_more,
+                                size: 16,
+                                color: AppColors.textSecondary,
+                              ),
                           ],
                         ),
                       ),
@@ -106,7 +112,11 @@ class CommerceHeader extends StatelessWidget {
                   IconButton(
                     tooltip: localizedLabel(context, 'Buscar produtos'),
                     onPressed: onSearch,
-                    icon: const Icon(Icons.search_rounded, size: 26),
+                    icon: const Icon(
+                      Icons.search_rounded,
+                      size: 25,
+                      color: AppTheme.textDark,
+                    ),
                   ),
                 if (onCart != null)
                   IconButton(
@@ -114,10 +124,20 @@ class CommerceHeader extends StatelessWidget {
                     onPressed: onCart,
                     icon: Badge(
                       isLabelVisible: cartCount > 0,
-                      label: Text('$cartCount'),
+                      label: Text(
+                        '$cartCount',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 10.5,
+                        ),
+                      ),
                       backgroundColor: AppTheme.primaryYellow,
-                      textColor: AppTheme.darkBg,
-                      child: const Icon(Icons.shopping_cart_outlined, size: 26),
+                      textColor: AppTheme.obsidianDark,
+                      child: const Icon(
+                        Icons.shopping_cart_outlined,
+                        size: 25,
+                        color: AppTheme.textDark,
+                      ),
                     ),
                   ),
                 ...actions,
@@ -230,21 +250,22 @@ class CommerceBottomBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
         decoration: const BoxDecoration(
-          color: Color(0xFFFFFCF5),
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          border: Border(top: BorderSide(color: AppColors.borderLight)),
+          color: Color(0xFFFCF9F2),
+          border: Border(
+            top: BorderSide(color: AppColors.borderSubtle, width: 1.0),
+          ),
           boxShadow: [
             BoxShadow(
-              color: Color(0x16916A16),
-              blurRadius: 16,
-              offset: Offset(0, -4),
+              color: Color(0x0D1A150A),
+              blurRadius: 14,
+              offset: Offset(0, -3),
             ),
           ],
         ),
         child: SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
+            padding: const EdgeInsets.fromLTRB(4, 7, 4, 5),
             child: Row(
               children: [
                 for (var i = 0; i < 4; i++)
@@ -253,41 +274,61 @@ class CommerceBottomBar extends StatelessWidget {
                       selected: i == selectedIndex,
                       child: InkWell(
                         onTap: () => onSelected(i),
-                        borderRadius: BorderRadius.circular(16),
+                        borderRadius: BorderRadius.circular(14),
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(minHeight: 48),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Icon(
-                                [
-                                  Icons.home_rounded,
-                                  Icons.grid_view_rounded,
-                                  Icons.receipt_long_rounded,
-                                  Icons.person_rounded,
-                                ][i],
-                                size: 24,
+                                (i == selectedIndex
+                                    ? const [
+                                        Icons.home_rounded,
+                                        Icons.grid_view_rounded,
+                                        Icons.receipt_long_rounded,
+                                        Icons.person_rounded,
+                                      ]
+                                    : const [
+                                        Icons.home_outlined,
+                                        Icons.grid_view_outlined,
+                                        Icons.receipt_long_outlined,
+                                        Icons.person_outline_rounded,
+                                      ])[i],
+                                size: 23,
                                 color: i == selectedIndex
-                                    ? const Color(0xFFE09600)
-                                    : const Color(0xFF4A4A4A),
+                                    ? AppColors.navActive
+                                    : AppColors.navInactive,
                               ),
-                              const SizedBox(height: 2),
+                              const SizedBox(height: 3),
                               LocalizedText(
-                                [
+                                const [
                                   'Início',
                                   'Categorias',
                                   'Pedidos',
-                                  'Perfil'
+                                  'Perfil',
                                 ][i],
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
-                                  fontSize: 10.5,
+                                  fontSize: 11,
+                                  letterSpacing: -0.1,
                                   fontWeight: i == selectedIndex
-                                      ? FontWeight.w800
+                                      ? FontWeight.w700
                                       : FontWeight.w500,
                                   color: i == selectedIndex
-                                      ? const Color(0xFFE09600)
-                                      : const Color(0xFF4A4A4A),
+                                      ? AppColors.navActive
+                                      : AppColors.navInactive,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Container(
+                                width: 4.5,
+                                height: 4.5,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: i == selectedIndex
+                                      ? AppColors.navActive
+                                      : Colors.transparent,
                                 ),
                               ),
                             ],
@@ -495,7 +536,11 @@ class CategoryBannerTile extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 if (imageUrl.trim().isNotEmpty)
-                  ProductImage(url: imageUrl, darkPlaceholder: true)
+                  ProductImage(
+                    url: imageUrl,
+                    darkPlaceholder: true,
+                    fit: BoxFit.cover,
+                  )
                 else
                   Container(
                     decoration: const BoxDecoration(
@@ -633,12 +678,19 @@ class CommerceCartItemCard extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-            ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: SizedBox(
-                    width: 54,
-                    height: 54,
-                    child: ProductImage(url: item.imageUrl))),
+            Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.borderLight, width: 1),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: ProductImage(
+                  url: item.imageUrl,
+                  padding: const EdgeInsets.all(4),
+                )),
             const SizedBox(width: 10),
             Expanded(
                 child: Column(
@@ -796,7 +848,7 @@ class _ConvenienceCampaignState extends State<ConvenienceCampaign> {
                             height: 6,
                             decoration: BoxDecoration(
                               color: selected == i
-                                  ? AppTheme.primaryYellow
+                                  ? AppTheme.goldMid
                                   : AppColors.borderLight,
                               borderRadius: BorderRadius.circular(8),
                             ),
@@ -902,257 +954,335 @@ class CommerceProductCard extends StatelessWidget {
     this.quantity = 0,
     this.isFavorite = false,
     this.onToggleFavorite,
+    this.compact = false,
   });
   final Product product;
   final VoidCallback onOpen;
   final VoidCallback? onAdd, onRemove, onToggleFavorite;
   final int quantity;
   final bool isFavorite;
+  final bool compact;
+
   @override
-  Widget build(BuildContext context) => Container(
-        decoration: BoxDecoration(
-          color: AppColors.surfaceWhite,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppColors.borderLight, width: 1),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x14916A16),
-              blurRadius: 10,
-              offset: Offset(0, 4),
-            ),
-          ],
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: onOpen,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ColoredBox(
-                        color: ProductImage.fallbackBackground,
-                        child: ProductImage(url: product.imageUrl),
-                      ),
-                      if (quantity > 0)
-                        Positioned(
-                          left: 6,
-                          top: 6,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppTheme.primaryYellow,
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: AppTheme.goldDeep,
-                                width: 1,
-                              ),
-                            ),
-                            child: Text(
-                              '$quantity',
-                              style: const TextStyle(
-                                color: AppTheme.obsidianDark,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                          ),
-                        ),
-                      Positioned(
-                        right: 4,
-                        top: 4,
-                        child: IconButton(
-                          tooltip: isFavorite
-                              ? 'Remover ${product.name} dos favoritos'
-                              : 'Favoritar ${product.name}',
-                          constraints: const BoxConstraints(
-                            minWidth: 34,
-                            minHeight: 34,
-                          ),
-                          padding: EdgeInsets.zero,
-                          onPressed: onToggleFavorite,
-                          icon: Container(
-                            width: 28,
-                            height: 28,
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.92),
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: AppColors.borderLight,
-                                width: 1,
-                              ),
-                            ),
-                            child: Icon(
-                              isFavorite
-                                  ? Icons.favorite_rounded
-                                  : Icons.favorite_border_rounded,
-                              size: 15,
-                              color: isFavorite
-                                  ? AppColors.error
-                                  : AppTheme.textDark,
-                            ),
-                          ),
+  Widget build(BuildContext context) {
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surfaceWhite,
+        borderRadius: BorderRadius.circular(compact ? 16 : 18),
+        border: Border.all(color: AppColors.borderLight, width: 1.0),
+        boxShadow: const [
+          BoxShadow(
+            color: AppColors.cardShadow,
+            blurRadius: 12,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onOpen,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ColoredBox(
+                      color: Colors.white,
+                      child: ProductImage(
+                        url: product.imageUrl,
+                        fit: BoxFit.contain,
+                        padding: EdgeInsets.fromLTRB(
+                          compact ? 8 : 12,
+                          compact ? 10 : 12,
+                          compact ? 8 : 12,
+                          compact ? 4 : 6,
                         ),
                       ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
-                  child: Text(
-                    product.name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      height: 1.2,
-                      fontWeight: FontWeight.w700,
                     ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 2, 4, 4),
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final price = FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          'R\$ ${product.price.toStringAsFixed(2).replaceAll('.', ',')}',
-                          maxLines: 1,
-                          style: const TextStyle(
-                            color: AppColors.darkGold,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w900,
+                    if (quantity > 0)
+                      Positioned(
+                        left: compact ? 6 : 8,
+                        top: compact ? 6 : 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2.5,
                           ),
-                        ),
-                      );
-                      final add = IconButton(
-                        tooltip: onAdd == null
-                            ? localizedLabel(context, 'Indisponível')
-                            : 'Adicionar ${product.name}',
-                        constraints: const BoxConstraints(
-                          minWidth: 30,
-                          minHeight: 30,
-                        ),
-                        style: IconButton.styleFrom(
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        padding: EdgeInsets.zero,
-                        onPressed: onAdd,
-                        icon: DecoratedBox(
                           decoration: BoxDecoration(
-                            gradient: onAdd == null ? null : CustomerVisual.gold,
-                            color:
-                                onAdd == null ? AppColors.mutedSurface : null,
-                            shape: BoxShape.circle,
+                            gradient: CustomerVisual.obsidian,
+                            borderRadius: BorderRadius.circular(999),
                             border: Border.all(
-                              color: onAdd == null
-                                  ? AppColors.borderLight
-                                  : AppTheme.goldDeep,
-                              width: 1,
+                              color: AppColors.borderGoldMetallic,
+                              width: 1.1,
                             ),
                           ),
-                          child: const Padding(
-                            padding: EdgeInsets.all(4),
-                            child: Icon(
-                              Icons.add_rounded,
-                              size: 16,
-                              color: AppTheme.obsidianDark,
+                          child: Text(
+                            '$quantity',
+                            style: const TextStyle(
+                              color: AppTheme.goldBright,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
                         ),
-                      );
-                      final removeBtn = IconButton(
-                        tooltip: 'Diminuir quantidade de ${product.name}',
-                        constraints: const BoxConstraints(
-                          minWidth: 30,
-                          minHeight: 30,
+                      ),
+                    Positioned(
+                      right: compact ? 3 : 6,
+                      top: compact ? 3 : 6,
+                      child: IconButton(
+                        tooltip: isFavorite
+                            ? 'Remover ${product.name} dos favoritos'
+                            : 'Favoritar ${product.name}',
+                        constraints: BoxConstraints(
+                          minWidth: compact ? 30 : 34,
+                          minHeight: compact ? 30 : 34,
                         ),
                         style: IconButton.styleFrom(
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
                         padding: EdgeInsets.zero,
-                        onPressed: onRemove,
-                        icon: DecoratedBox(
+                        onPressed: onToggleFavorite,
+                        icon: Container(
+                          width: compact ? 25 : 30,
+                          height: compact ? 25 : 30,
                           decoration: BoxDecoration(
                             color: Colors.white,
                             shape: BoxShape.circle,
                             border: Border.all(
                               color: AppColors.borderLight,
-                              width: 1,
+                              width: 1.0,
                             ),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x0D1A150A),
+                                blurRadius: 6,
+                                offset: Offset(0, 2),
+                              ),
+                            ],
                           ),
-                          child: const Padding(
-                            padding: EdgeInsets.all(4),
-                            child: Icon(
-                              Icons.remove_rounded,
-                              size: 16,
-                              color: AppTheme.textDark,
-                            ),
+                          child: Icon(
+                            isFavorite
+                                ? Icons.favorite_rounded
+                                : Icons.favorite_border_rounded,
+                            size: compact ? 13.5 : 15.5,
+                            color: isFavorite
+                                ? AppTheme.goldMid
+                                : const Color(0xFFC4A253),
                           ),
                         ),
-                      );
-                      final actionsRow = quantity > 0
-                          ? Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                removeBtn,
-                                Text(
-                                  '$quantity',
-                                  style: const TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                                add,
-                              ],
-                            )
-                          : add;
-                      return (constraints.maxWidth < 130 ||
-                              MediaQuery.textScalerOf(context).scale(1) > 1.3)
-                          ? Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                price,
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: actionsRow,
-                                ),
-                              ],
-                            )
-                          : Row(
-                              children: [
-                                Expanded(child: price),
-                                const SizedBox(width: 4),
-                                actionsRow,
-                              ],
-                            );
-                    },
-                  ),
+                      ),
+                    ),
+                  ],
                 ),
-                if (onAdd == null &&
-                    (!commerciallyAvailable(product) ||
-                        restrictedCatalogProduct(product)))
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(8, 0, 8, 5),
-                    child: LocalizedText(
-                      'Indisponível',
-                      style: TextStyle(fontSize: 10),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  compact ? 8 : 12,
+                  compact ? 4 : 6,
+                  compact ? 8 : 12,
+                  0,
+                ),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: !compact && scale <= 1.25 ? 32 : 0,
+                  ),
+                  child: Text(
+                    product.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: AppColors.textProduct,
+                      fontSize: compact ? 11.5 : 13.5,
+                      height: 1.2,
+                      letterSpacing: -0.1,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-              ],
-            ),
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  compact ? 8 : 12,
+                  compact ? 3 : 6,
+                  compact ? 6 : 10,
+                  compact ? 6 : 10,
+                ),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final price = FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'R\$ ${product.price.toStringAsFixed(2).replaceAll('.', ',')}',
+                        maxLines: 1,
+                        style: TextStyle(
+                          color: AppColors.darkGold,
+                          fontSize: compact ? 13.0 : 16.5,
+                          letterSpacing: -0.2,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    );
+                    final btnSize = compact ? 25.0 : 32.0;
+                    final add = IconButton(
+                      tooltip: onAdd == null
+                          ? localizedLabel(context, 'Indisponível')
+                          : 'Adicionar ${product.name}',
+                      constraints: BoxConstraints(
+                        minWidth: btnSize,
+                        minHeight: btnSize,
+                      ),
+                      style: IconButton.styleFrom(
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      padding: EdgeInsets.zero,
+                      onPressed: onAdd,
+                      icon: Container(
+                        width: btnSize,
+                        height: btnSize,
+                        decoration: BoxDecoration(
+                          gradient: onAdd == null
+                              ? null
+                              : (compact
+                                  ? const LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [
+                                        Color(0xFFF6E7BE),
+                                        Color(0xFFE6C875),
+                                      ],
+                                    )
+                                  : CustomerVisual.gold),
+                          color: onAdd == null ? AppColors.mutedSurface : null,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: onAdd == null
+                                ? AppColors.borderLight
+                                : (compact
+                                    ? const Color(0xFFD5B35C)
+                                    : AppTheme.goldDeep),
+                            width: 1.0,
+                          ),
+                          boxShadow: [
+                            if (onAdd != null && !compact)
+                              const BoxShadow(
+                                color: Color(0x26B88B28),
+                                blurRadius: 6,
+                                offset: Offset(0, 2),
+                              ),
+                          ],
+                        ),
+                        child: Icon(
+                          Icons.add_rounded,
+                          size: compact ? 15.5 : 19,
+                          color: compact
+                              ? const Color(0xFF6B4E12)
+                              : AppTheme.obsidianDark,
+                        ),
+                      ),
+                    );
+                    final removeBtn = IconButton(
+                      tooltip: 'Diminuir quantidade de ${product.name}',
+                      constraints: BoxConstraints(
+                        minWidth: btnSize,
+                        minHeight: btnSize,
+                      ),
+                      style: IconButton.styleFrom(
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      padding: EdgeInsets.zero,
+                      onPressed: onRemove,
+                      icon: Container(
+                        width: btnSize,
+                        height: btnSize,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: AppColors.borderLight,
+                            width: 1.0,
+                          ),
+                        ),
+                        child: Icon(
+                          Icons.remove_rounded,
+                          size: compact ? 15 : 17,
+                          color: AppTheme.textDark,
+                        ),
+                      ),
+                    );
+                    final actionsRow = quantity > 0
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              removeBtn,
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 4),
+                                child: Text(
+                                  '$quantity',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppTheme.textDark,
+                                  ),
+                                ),
+                              ),
+                              add,
+                            ],
+                          )
+                        : add;
+                    return (constraints.maxWidth < 116 || scale > 1.35)
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              price,
+                              const SizedBox(height: 2),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: actionsRow,
+                              ),
+                            ],
+                          )
+                        : Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(child: price),
+                              const SizedBox(width: 4),
+                              actionsRow,
+                            ],
+                          );
+                  },
+                ),
+              ),
+              if (onAdd == null &&
+                  (!commerciallyAvailable(product) ||
+                      restrictedCatalogProduct(product)))
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    compact ? 8 : 12,
+                    0,
+                    compact ? 8 : 12,
+                    6,
+                  ),
+                  child: const LocalizedText(
+                    'Indisponível',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
-      );
+      ),
+    );
+  }
 }
 
 class CommerceOrderTimeline extends StatelessWidget {

@@ -202,11 +202,10 @@ void main() {
         requiresAgeVerificationProduct(
             sample('a', 'Água', 'Geral', alcohol: true)),
         true);
-    expect(requiresAgeVerificationProduct(sample('b', 'Item', 'Cervejas')),
-        true);
-    expect(restrictedCatalogProduct(sample('b', 'Item', 'Cervejas')), false);
     expect(
-        restrictedCatalogProduct(sample('t', 'Cigarro', 'Tabacaria')), true);
+        requiresAgeVerificationProduct(sample('b', 'Item', 'Cervejas')), true);
+    expect(restrictedCatalogProduct(sample('b', 'Item', 'Cervejas')), false);
+    expect(restrictedCatalogProduct(sample('t', 'Cigarro', 'Tabacaria')), true);
     expect(
         restrictedCatalogProduct(
             sample('c', 'Cerveja sem álcool', 'Refrigerantes & Sucos')),
@@ -317,7 +316,8 @@ void main() {
         quoter: LocalQuote(),
         verification: LocalVerifiedAccount())));
     await tester.pumpAndSettle();
-    expect(find.text('Dividir pagamento'), findsOneWidget);
+    expect(kEnableSplitPayment, isFalse);
+    expect(find.text('Dividir pagamento'), findsNothing);
     expect(find.byType(AgeVerificationCard), findsNothing);
     await capture(tester, '05_CHECKOUT');
     await tester.pumpWidget(const SizedBox());

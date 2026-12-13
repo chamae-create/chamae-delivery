@@ -122,6 +122,25 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets(
+      'Single Firestore offer automatically pairs with top catalog item as DESTAQUE',
+      (tester) async {
+    await openHome(
+      tester,
+      [
+        sample('O1', offer: true, sales: 3, name: 'HEINEKEN SHOT 250ML', price: 8),
+        sample('H1', offer: false, sales: 15, name: 'JACK DANIELS APPLE 1L', price: 149),
+      ],
+      width: 375,
+    );
+    await reveal(tester, find.text('Promoções do dia'));
+    expect(find.text('OFERTA DO DIA'), findsOneWidget);
+    expect(find.text('DESTAQUE'), findsOneWidget);
+    expect(find.text('Aproveitar'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('No promotion or ranking is fabricated when data is absent',
       (tester) async {
     await openHome(tester, [sample('A', sales: 0)]);

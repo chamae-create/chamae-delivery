@@ -44,11 +44,13 @@ class _CartScreenState extends State<CartScreen> {
     widget.quoter ?? FirebaseDeliveryQuoter(),
   );
   Stream<List<Map<String, dynamic>>>? _activeOrdersStream;
-  bool _canQuote(DeliveryAddress? address) =>
-      address != null &&
-      address.confirmed &&
-      address.hasCoordinates &&
-      ['BR', 'PY'].contains(address.countryCode);
+  bool _canQuote(DeliveryAddress? address) {
+    if (address == null) return false;
+    final normalized = normalizeBorderDestination(address);
+    return normalized.confirmed &&
+        normalized.hasCoordinates &&
+        ['BR', 'PY'].contains(normalized.countryCode);
+  }
 
   @override
   void initState() {

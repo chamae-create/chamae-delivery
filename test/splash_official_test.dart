@@ -36,24 +36,20 @@ void main() {
     const Size(440, 850),
     const Size(640, 360)
   ]) {
-    testWidgets('premium artwork fits whole viewport proportionally at $size',
+    testWidgets('premium artwork fills whole viewport edge-to-edge at $size',
         (tester) async {
       final ready = Completer<void>();
       await showSplash(tester, ready, width: size.width, height: size.height);
       await tester.pump(const Duration(milliseconds: 2600));
       final image = tester.widget<Image>(find.byType(Image));
       expect((image.image as AssetImage).assetName, SplashScreen.artwork);
-      expect(image.fit, BoxFit.contain);
+      expect(image.fit, BoxFit.cover);
       expect(image.alignment, Alignment.center);
-      final fitted =
-          applyBoxFit(BoxFit.contain, SplashScreen.artworkSize, size);
-      expect(fitted.source, SplashScreen.artworkSize);
-      final destination =
-          Alignment.center.inscribe(fitted.destination, Offset.zero & size);
-      expect(destination.left, greaterThanOrEqualTo(0));
-      expect(destination.top, greaterThanOrEqualTo(0));
-      expect(destination.right, lessThanOrEqualTo(size.width));
-      expect(destination.bottom, lessThanOrEqualTo(size.height));
+      final rect = tester.getRect(find.byType(Image));
+      expect(rect.left, closeTo(0, 0.01));
+      expect(rect.top, closeTo(0, 0.01));
+      expect(rect.right, closeTo(size.width, 0.01));
+      expect(rect.bottom, closeTo(size.height, 0.01));
       expect(find.text('Loumak'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());

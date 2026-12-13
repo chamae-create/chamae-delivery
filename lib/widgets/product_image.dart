@@ -3,14 +3,19 @@ import 'package:flutter/material.dart';
 import '../core/theme.dart';
 
 class ProductImage extends StatefulWidget {
-  static const Color fallbackBackground = Color(0xFFF6F1E7);
+  static const Color fallbackBackground = Color(0xFFFFFFFF);
 
   final String url;
   final bool darkPlaceholder;
+  final BoxFit fit;
+  final EdgeInsetsGeometry padding;
+
   const ProductImage({
     super.key,
     required this.url,
     this.darkPlaceholder = false,
+    this.fit = BoxFit.contain,
+    this.padding = EdgeInsets.zero,
   });
 
   @override
@@ -63,10 +68,10 @@ class _ProductImageState extends State<ProductImage> {
           child: Center(
             child: Icon(
               Icons.local_drink_rounded,
-              size: widget.darkPlaceholder ? 28 : 40,
+              size: widget.darkPlaceholder ? 28 : 38,
               color: widget.darkPlaceholder
-                  ? Colors.white60
-                  : AppColors.darkGold,
+                  ? const Color(0xB3E5C167)
+                  : AppTheme.metallicGold,
             ),
           ),
         ),
@@ -86,24 +91,29 @@ class _ProductImageState extends State<ProductImage> {
         color: widget.darkPlaceholder
             ? Colors.transparent
             : ProductImage.fallbackBackground,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final width = constraints.hasBoundedWidth
-                ? (constraints.maxWidth *
-                        MediaQuery.devicePixelRatioOf(context))
-                    .ceil()
-                    .clamp(1, 1600)
-                : 720;
-            return Image(
-              image: ResizeImage.resizeIfNeeded(width, null, _image!),
-              fit: BoxFit.cover,
-              width: double.infinity,
-              height: double.infinity,
-              frameBuilder: (_, child, frame, sync) =>
-                  frame != null || sync ? child : _placeholder(loading: true),
-              errorBuilder: (_, __, ___) => _placeholder(),
-            );
-          },
+        child: Padding(
+          padding: widget.padding,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.hasBoundedWidth
+                  ? (constraints.maxWidth *
+                          MediaQuery.devicePixelRatioOf(context))
+                      .ceil()
+                      .clamp(1, 1600)
+                  : 720;
+              return Image(
+                image: ResizeImage.resizeIfNeeded(width, null, _image!),
+                fit: widget.fit,
+                alignment: Alignment.center,
+                width: double.infinity,
+                height: double.infinity,
+                frameBuilder: (_, child, frame, sync) => frame != null || sync
+                    ? child
+                    : _placeholder(loading: true),
+                errorBuilder: (_, __, ___) => _placeholder(),
+              );
+            },
+          ),
         ),
       ),
     );

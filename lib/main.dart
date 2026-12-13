@@ -83,7 +83,7 @@ class ChamaeDeliveryApp extends StatelessWidget {
                       constraints: const BoxConstraints(maxWidth: 440),
                       child: Container(
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: AppTheme.lightBg,
                           boxShadow: [
                             BoxShadow(
                               color: Colors.black.withValues(alpha: 0.55),

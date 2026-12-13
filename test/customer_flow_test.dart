@@ -79,7 +79,11 @@ void main() {
     addTearDown(auth.events.close);
     await tester.pumpWidget(gate(auth, DeniedOnboarding(), FlowWorkspace()));
     await settleFlow(tester);
-    expect(find.textContaining('acesso aos dados foi negado'), findsOneWidget);
+    expect(
+        find.textContaining(
+            'não tem permissão para acessar o perfil de cliente'),
+        findsOneWidget);
+    expect(find.text('Sair da conta'), findsOneWidget);
     expect(find.textContaining('Confira a conexão'), findsNothing);
     expect(auth.current?.uid, 'buyer');
   });

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:chamae_delivery/core/models.dart';
 import 'package:chamae_delivery/core/theme.dart';
 import 'package:chamae_delivery/data/binational_identity.dart';
+import 'package:chamae_delivery/data/customer_orders.dart';
 import 'package:chamae_delivery/data/customer_verification.dart';
 import 'package:chamae_delivery/data/customer_workspace.dart';
 import 'package:chamae_delivery/data/delivery_quote.dart';
@@ -96,9 +97,52 @@ DeliveryAddress _brAddress() => const DeliveryAddress(
     );
 
 void main() {
-  test('global theme uses Off-White #FAF9F6 and metallic gold #C9A24D', () {
-    expect(AppTheme.lightBg, const Color(0xFFFAF9F6));
-    expect(AppColors.borderLight, const Color(0xFFC9A24D));
+  test(
+      'global theme uses Champagne Ivory #FAF6EE, Obsidian #171512, and Metallic Gold #C89F3D',
+      () {
+    expect(AppTheme.lightBg, const Color(0xFFFAF6EE));
+    expect(AppTheme.obsidianDark, const Color(0xFF171512));
+    expect(AppTheme.metallicGold, const Color(0xFFC89F3D));
+    expect(AppColors.surfaceWhite, const Color(0xFFFFFFFF));
+    expect(AppColors.borderLight, const Color(0xFFE6DAC0));
+    expect(AppColors.darkGold, const Color(0xFF9E741B));
+  });
+
+  test(
+      'rejected orders are treated as terminal and border destinations resolve BR and PY',
+      () {
+    expect(
+      CustomerOrders.isTerminalOrRejectedOrder({
+        'status': 'Aguardando pagamento',
+        'financialValidationStatus': 'rejected',
+      }),
+      isTrue,
+    );
+    expect(
+      CustomerOrders.isTerminalOrRejectedOrder({
+        'status': 'Em Separação',
+        'financialValidationStatus': 'validated',
+      }),
+      isFalse,
+    );
+    final br = resolveBorderDestinationForQuote(
+      const DeliveryAddress(
+        latitude: -22.53665,
+        longitude: -55.73056,
+        city: 'Ponta Porã',
+        confirmed: true,
+      ),
+    );
+    final py = resolveBorderDestinationForQuote(
+      const DeliveryAddress(
+        latitude: -22.5415,
+        longitude: -55.7385,
+        city: 'Pedro Juan Caballero',
+        confirmed: true,
+      ),
+    );
+    expect(br.countryCode, 'BR');
+    expect(py.countryCode, 'PY');
   });
 
   testWidgets('Home favorites toggle and persist to workspace', (tester) async {
@@ -114,7 +158,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -350));
+    await tester.scrollUntilVisible(
+      find.byTooltip('Favoritar Produto A'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     final favButton = find.byTooltip('Favoritar Produto A').last;
     await tester.ensureVisible(favButton);

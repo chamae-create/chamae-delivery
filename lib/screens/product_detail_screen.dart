@@ -66,16 +66,22 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
             Stack(
               children: [
                   Container(
-                    height: (MediaQuery.sizeOf(context).width * .56).clamp(
-                      200.0,
+                    height: (MediaQuery.sizeOf(context).width * .58).clamp(
+                      210.0,
                       350.0,
                     ),
                     width: double.infinity,
-                    padding: const EdgeInsets.all(14),
+                    padding: const EdgeInsets.all(16),
                     decoration: const BoxDecoration(
-                      color: Color(0xFFF6F1E7),
+                      color: Colors.white,
+                      border: Border(
+                        bottom: BorderSide(
+                          color: AppColors.borderLight,
+                          width: 1.0,
+                        ),
+                      ),
                       borderRadius: BorderRadius.vertical(
-                        bottom: Radius.elliptical(220, 28),
+                        bottom: Radius.elliptical(220, 26),
                       ),
                     ),
                     child: restricted
@@ -87,9 +93,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                         : Center(
                             child: AspectRatio(
                               aspectRatio: 1.0,
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(18),
-                                child: ProductImage(url: product.imageUrl),
+                              child: ProductImage(
+                                url: product.imageUrl,
+                                fit: BoxFit.contain,
+                                padding: const EdgeInsets.all(8),
                               ),
                             ),
                           ),

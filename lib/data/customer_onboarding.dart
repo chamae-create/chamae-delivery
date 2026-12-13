@@ -184,25 +184,37 @@ class FirebaseCustomerOnboarding implements CustomerOnboardingRepository {
   @override
   Future<CustomerOnboardingState> load() async {
     _check();
-    final policy = await customerAccess(
+    final policyRef =
+        FirebaseFirestore.instance.collection('customerPolicies').doc('current');
+    DocumentSnapshot<Map<String, dynamic>> policy;
+    try {
+      policy = await customerAccess(
         'get',
         'customerPolicies/current',
         uid,
-        () => FirebaseFirestore.instance
-            .collection('customerPolicies')
-            .doc('current')
-            .get()).timeout(const Duration(seconds: 12));
+        () => retryTransientCustomerOp(
+          () => policyRef.get().timeout(const Duration(seconds: 10)),
+        ),
+      );
+    } catch (error) {
+      if (!isTransientCustomerNetworkError(error)) rethrow;
+      final cachedPolicy =
+          await policyRef.get(const GetOptions(source: Source.cache));
+      if (!cachedPolicy.exists) rethrow;
+      policy = cachedPolicy;
+    }
     final profile = await initializeCustomerDocument(
-            FirebaseFirestore.instance.collection('customerProfiles').doc(uid),
-            uid,
-            {'createdAt': FieldValue.serverTimestamp()})
-        .timeout(const Duration(seconds: 12));
+      FirebaseFirestore.instance.collection('customerProfiles').doc(uid),
+      uid,
+      {'createdAt': FieldValue.serverTimestamp()},
+    ).timeout(const Duration(seconds: 14));
     _check();
     return CustomerOnboardingState(
-        policy.exists
-            ? CustomerPolicy.fromMap(policy.data()!)
-            : developmentCustomerPolicy,
-        profile);
+      policy.exists
+          ? CustomerPolicy.fromMap(policy.data()!)
+          : developmentCustomerPolicy,
+      profile,
+    );
   }
 
   @override
