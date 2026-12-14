@@ -317,10 +317,11 @@ void main() {
             .first);
     await tester.pumpAndSettle();
     expect(offers, findsOneWidget);
-    final ink = tester.widget<Ink>(
-        find.descendant(of: offers, matching: find.byType(Ink)).first);
-    expect((ink.decoration as BoxDecoration).image, isNull);
-    expect((ink.decoration as BoxDecoration).gradient, CustomerVisual.charcoal);
+    final container = tester.widget<Container>(
+        find.descendant(of: offers, matching: find.byType(Container)).first);
+    expect((container.decoration as BoxDecoration).image, isNull);
+    expect((container.decoration as BoxDecoration).gradient,
+        CustomerVisual.obsidian);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

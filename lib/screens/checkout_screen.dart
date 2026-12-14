@@ -1477,6 +1477,22 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           orderId: created.orderId,
           totalBRL:
               (_pendingPayload?['totalBRL'] as num?)?.toDouble() ?? _totalFinal,
+          onCancelled: () async {
+            if (!mounted) return;
+            setState(() {
+              _pendingOrder = null;
+              _pendingPayload = null;
+              _orderAttempt = null;
+              _activeOrder = null;
+            });
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: LocalizedText(
+                  'Pedido PIX cancelado. Você já pode revisar sua sacola ou fazer um novo pedido.',
+                ),
+              ),
+            );
+          },
           onPaid: () async {
             if (await _workspace!.completeOrder(created.reference.id)) {
               _notifyOrderConfirmed();

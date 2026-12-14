@@ -22,6 +22,15 @@ import '../widgets/order_confirmation.dart';
 import '../widgets/pix_payment_dialog.dart';
 import 'customer_profile_screen.dart';
 
+bool canCustomerCancelOrder(Map<String, dynamic> data) {
+  final docId = data['_documentId'];
+  if (docId is! String || docId.trim().isEmpty) return false;
+  final status = (data['status'] ?? '').toString().trim();
+  if (status == 'Aguardando pagamento') return true;
+  if (status == 'Novo') return true;
+  return false;
+}
+
 class TrackingView extends StatefulWidget {
   final String orderId;
 
@@ -29,6 +38,7 @@ class TrackingView extends StatefulWidget {
   final VoidCallback onBack;
   final VoidCallback? onRetry;
   final bool showConfirmation;
+  final Future<Map<String, dynamic>> Function(String orderId)? cancelOrderCall;
   const TrackingView({
     super.key,
     required this.orderId,
@@ -36,6 +46,7 @@ class TrackingView extends StatefulWidget {
     required this.onBack,
     this.onRetry,
     this.showConfirmation = false,
+    this.cancelOrderCall,
   });
 
   @override
@@ -47,6 +58,7 @@ class _TrackingViewState extends State<TrackingView> {
   Timer? _unvalidatedTimer;
   bool _unvalidatedEscapeReady = false;
   bool _cancellingAttempt = false;
+  bool _cancellingOrder = false;
   String get orderId => widget.orderId;
   VoidCallback get onBack => widget.onBack;
   VoidCallback? get onRetry => widget.onRetry;
@@ -122,6 +134,104 @@ class _TrackingViewState extends State<TrackingView> {
       onBack();
     } finally {
       if (mounted) setState(() => _cancellingAttempt = false);
+    }
+  }
+
+  Future<Map<String, dynamic>> _invokeCustomerCancel(String docId) async {
+    if (widget.cancelOrderCall != null) {
+      return widget.cancelOrderCall!(docId);
+    }
+    final response = await FirebaseFunctions.instanceFor(
+      region: 'southamerica-east1',
+    ).httpsCallable('chamaeCancelarPedidoCliente').call<dynamic>({
+      'orderId': docId,
+    }).timeout(const Duration(seconds: 20));
+    final raw = response.data;
+    return raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+  }
+
+  Future<void> _confirmAndCancelOrder(Map<String, dynamic> data) async {
+    if (_cancellingOrder) return;
+    final docId = data['_documentId'];
+    if (docId is! String || docId.trim().isEmpty) return;
+
+    final isPaidPix =
+        data['paymentStatus'] == 'Pago' &&
+        (data['pixRequested'] == true || data['paymentMethod'] == 'PIX');
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const LocalizedText('Cancelar pedido?'),
+        content: LocalizedText(
+          isPaidPix
+              ? 'A loja ainda não aceitou este pedido. Ao cancelar, o estorno do PIX será solicitado automaticamente no Mercado Pago.'
+              : 'Tem certeza que deseja cancelar este pedido? Se mudar de ideia, você poderá fazer um novo pedido.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const LocalizedText('Voltar'),
+          ),
+          TextButton(
+            key: const ValueKey('confirm-cancel-order-button'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.error),
+            child: const LocalizedText(
+              'Confirmar cancelamento',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _cancellingOrder = true);
+    try {
+      final result = await _invokeCustomerCancel(docId.trim());
+      if (Firebase.apps.isNotEmpty) {
+        try {
+          await FirebaseCustomerWorkspace()
+              .save({'pending': null}).timeout(const Duration(seconds: 6));
+        } catch (e) {
+          debugPrint('Tracking cancel workspace clear non-fatal: $e');
+        }
+      }
+      if (!mounted) return;
+      final refunded = result['refunded'] == true;
+      final refundId = result['refundId']?.toString();
+      final msg = refunded
+          ? 'Pedido cancelado. Estorno PIX confirmado${refundId != null && refundId.isNotEmpty ? ' ($refundId)' : ''}.'
+          : isPaidPix
+              ? 'Pedido cancelado. Estorno PIX em processamento.'
+              : 'Pedido cancelado com sucesso.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(msg)),
+      );
+    } on FirebaseFunctionsException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            e.message ??
+                'Não foi possível cancelar o pedido. Confira o status atual.',
+          ),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Não foi possível cancelar o pedido agora. Tente novamente.',
+          ),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _cancellingOrder = false);
     }
   }
 
@@ -406,6 +516,23 @@ class _TrackingViewState extends State<TrackingView> {
                     status: status,
                     orderData: data,
                   ),
+                if (status == 'Cancelado')
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: CustomerFeedback(
+                      title: data['cancelReason'] == 'pix_expired'
+                          ? 'PIX expirado'
+                          : 'Pedido cancelado',
+                      message: data['cancelReason'] == 'pix_expired'
+                          ? 'O prazo de 5 minutos para pagamento PIX encerrou e o pedido foi cancelado automaticamente.'
+                          : data['paymentStatus'] == 'Estornado'
+                              ? 'Pedido cancelado antes do aceite da loja. Estorno PIX confirmado${data['mercadoPagoRefundId'] != null ? ' (${data['mercadoPagoRefundId']})' : ''}.'
+                              : data['paymentStatus'] == 'Estorno em processamento'
+                                  ? 'Pedido cancelado antes do aceite da loja. O estorno PIX está em processamento.'
+                                  : 'Este pedido foi cancelado e você já pode fazer um novo pedido.',
+                      icon: Icons.cancel_outlined,
+                    ),
+                  ),
                 if (data['pixRequested'] == true &&
                     data['paymentStatus'] != 'Pago' &&
                     status != 'Cancelado' &&
@@ -427,6 +554,37 @@ class _TrackingViewState extends State<TrackingView> {
                           onPaid: () async {},
                         ),
                       ),
+                    ),
+                  ),
+                if (canCustomerCancelOrder(data))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('tracking-cancel-order-button'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.error,
+                        side: BorderSide(
+                          color: AppColors.error.withValues(alpha: 0.65),
+                        ),
+                      ),
+                      icon: _cancellingOrder
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: AppColors.error,
+                              ),
+                            )
+                          : const Icon(Icons.cancel_outlined, size: 18),
+                      label: LocalizedText(
+                        _cancellingOrder
+                            ? 'Cancelando pedido...'
+                            : 'Cancelar pedido',
+                      ),
+                      onPressed: _cancellingOrder
+                          ? null
+                          : () => _confirmAndCancelOrder(data),
                     ),
                   ),
                 if (data['financialValidationStatus'] == 'validated' &&

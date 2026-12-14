@@ -105,6 +105,12 @@ class AdminScreen extends StatelessWidget {
                   itemCount: orders.length,
                   itemBuilder: (context, index) {
                     final order = orders[index];
+                    final rawOrder =
+                        docs[index].data() as Map<String, dynamic>? ?? const {};
+                    final isUnpaidPix =
+                        order.status == 'Aguardando pagamento' ||
+                        (order.paymentMethod == 'PIX' &&
+                            rawOrder['paymentStatus'] != 'Pago');
 
                     return Card(
                       color: Colors.grey.shade50,
@@ -179,7 +185,7 @@ class AdminScreen extends StatelessWidget {
                                     color: Colors.black87,
                                   ),
                                 ),
-                                if (order.status == 'Novo')
+                                if (order.status == 'Novo' && !isUnpaidPix)
                                   ElevatedButton(
                                     style: ElevatedButton.styleFrom(
                                       backgroundColor: AppColors.primaryGold,

@@ -175,7 +175,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Troco em Real'), findsWidgets);
     expect(find.text('Troco para quanto?'), findsOneWidget);
-    final input = find.byType(TextField).first;
+    final input = find.widgetWithText(TextField, '0,00').first;
     await tester.ensureVisible(input);
     await tester.enterText(input, '10000');
     await tester.pumpAndSettle();

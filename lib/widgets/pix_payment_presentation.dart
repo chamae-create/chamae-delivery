@@ -12,23 +12,46 @@ class PixPaymentPresentation extends StatelessWidget {
   final VoidCallback onRetry;
   final VoidCallback? onSimulateStaging;
   final bool simulatingStaging;
-  const PixPaymentPresentation(
-      {super.key,
-      required this.totalBRL,
-      this.qrBytes,
-      this.qrCode,
-      this.errorMessage,
-      required this.createStatus,
-      required this.paymentStatus,
-      required this.paymentApproved,
-      required this.onRetry,
-      this.onSimulateStaging,
-      this.simulatingStaging = false});
+  final Duration? remainingDuration;
+  final bool isExpired;
+  final bool isCheckingExpiration;
+  final bool isCancelling;
+  final VoidCallback? onCancelOrder;
+
+  const PixPaymentPresentation({
+    super.key,
+    required this.totalBRL,
+    this.qrBytes,
+    this.qrCode,
+    this.errorMessage,
+    required this.createStatus,
+    required this.paymentStatus,
+    required this.paymentApproved,
+    required this.onRetry,
+    this.onSimulateStaging,
+    this.simulatingStaging = false,
+    this.remainingDuration,
+    this.isExpired = false,
+    this.isCheckingExpiration = false,
+    this.isCancelling = false,
+    this.onCancelOrder,
+  });
+
+  static String formatCountdown(Duration duration) {
+    final safeSeconds = duration.inSeconds.clamp(0, 59 * 60 + 59);
+    final minutes = (safeSeconds ~/ 60).toString().padLeft(2, '0');
+    final seconds = (safeSeconds % 60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
+  }
+
   @override
   Widget build(BuildContext context) {
     final waitingForQr = !paymentApproved &&
+        !isExpired &&
         errorMessage == null &&
         (qrCode == null || qrCode!.isEmpty);
+    final isUrgent =
+        remainingDuration != null && remainingDuration!.inSeconds <= 60;
     return AlertDialog(
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
@@ -41,35 +64,55 @@ class PixPaymentPresentation extends StatelessWidget {
               Icon(
                 paymentApproved
                     ? Icons.check_circle_rounded
-                    : Icons.pix_rounded,
-                color: paymentApproved ? Colors.green : Colors.teal,
+                    : isExpired
+                        ? Icons.timer_off_outlined
+                        : Icons.pix_rounded,
+                color: paymentApproved
+                    ? Colors.green
+                    : isExpired
+                        ? AppColors.error
+                        : AppTheme.metallicGold,
                 size: 26,
               ),
               const SizedBox(width: 8),
               Flexible(
-                  child: Text(
-                paymentApproved ? 'PIX Aprovado!' : 'Pagamento via PIX',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w900,
-                  fontSize: 18,
+                child: Text(
+                  paymentApproved
+                      ? 'PIX Aprovado!'
+                      : isExpired
+                          ? 'PIX Expirado'
+                          : 'Pagamento via PIX',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 18,
+                  ),
                 ),
-              )),
+              ),
             ],
           ),
           const SizedBox(height: 4),
           Text(
             paymentApproved
                 ? 'Recebimento confirmado pelo Mercado Pago'
-                : waitingForQr
-                    ? 'Gerando PIX seguro...'
-                    : 'Confirmação automática ativa',
+                : isExpired
+                    ? (isCheckingExpiration
+                        ? 'Conferindo pagamento nos segundos finais...'
+                        : 'Prazo de 5 minutos encerrado')
+                    : waitingForQr
+                        ? 'Gerando PIX seguro...'
+                        : 'Confirmação automática ativa',
+            textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 12,
               color: paymentApproved
                   ? Colors.green.shade800
-                  : AppColors.textSecondary,
-              fontWeight: paymentApproved ? FontWeight.bold : FontWeight.normal,
+                  : isExpired
+                      ? AppColors.error
+                      : AppColors.textSecondary,
+              fontWeight: paymentApproved || isExpired
+                  ? FontWeight.bold
+                  : FontWeight.normal,
             ),
           ),
         ],
@@ -110,6 +153,65 @@ class PixPaymentPresentation extends StatelessWidget {
                     color: AppColors.textSecondary,
                   ),
                 ),
+              ] else if (isExpired) ...[
+                Container(
+                  key: const ValueKey('pix-expired-state'),
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF2F2),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: AppColors.error.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      const Icon(
+                        Icons.timer_off_outlined,
+                        color: AppColors.error,
+                        size: 46,
+                      ),
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Tempo esgotado (00:00)',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w900,
+                          color: AppColors.error,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      if (isCheckingExpiration) ...[
+                        const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.2,
+                            color: AppTheme.metallicGold,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Conferindo no Mercado Pago se o pagamento entrou nos segundos finais...',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ] else
+                        const Text(
+                          'O QR Code PIX expirou após 5 minutos e foi ocultado por segurança. Você já pode iniciar um novo pedido.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ] else if (errorMessage != null) ...[
                 const Icon(
                   Icons.error_outline_rounded,
@@ -132,7 +234,7 @@ class PixPaymentPresentation extends StatelessWidget {
                   height: 34,
                   child: CircularProgressIndicator(
                     strokeWidth: 3,
-                    color: AppTheme.primaryYellow,
+                    color: AppTheme.metallicGold,
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -144,15 +246,62 @@ class PixPaymentPresentation extends StatelessWidget {
                   ),
                 ),
               ] else ...[
+                if (remainingDuration != null) ...[
+                  Container(
+                    key: const ValueKey('pix-countdown-timer'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isUrgent
+                          ? const Color(0xFFFEF2F2)
+                          : AppTheme.obsidianDark,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: isUrgent
+                            ? AppColors.error
+                            : AppTheme.metallicGold,
+                        width: 1.2,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.timer_outlined,
+                          size: 16,
+                          color: isUrgent
+                              ? AppColors.error
+                              : AppTheme.goldChampagne,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Expira em ${formatCountdown(remainingDuration!)}',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w900,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            color: isUrgent
+                                ? AppColors.error
+                                : AppTheme.goldChampagne,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 if (qrBytes != null)
                   Container(
+                    key: const ValueKey('pix-qr-container'),
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
-                        color: Colors.grey.shade300,
-                        width: 2,
+                        color: const Color(0xFFE6DAC0),
+                        width: 1.5,
                       ),
                     ),
                     child: Image.memory(
@@ -164,6 +313,7 @@ class PixPaymentPresentation extends StatelessWidget {
                   )
                 else
                   Container(
+                    key: const ValueKey('pix-qr-container'),
                     width: 180,
                     height: 180,
                     alignment: Alignment.center,
@@ -183,12 +333,13 @@ class PixPaymentPresentation extends StatelessWidget {
                   style: const TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w900,
-                    color: Color(0xFF1E2124),
+                    color: AppTheme.obsidianDark,
                   ),
                 ),
                 const SizedBox(height: 10),
                 if (qrCode != null && qrCode!.isNotEmpty)
                   Container(
+                    key: const ValueKey('pix-copy-paste-container'),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
                       vertical: 6,
@@ -294,7 +445,8 @@ class PixPaymentPresentation extends StatelessWidget {
       actions: [
         if (const String.fromEnvironment('CHAMAE_ENV') == 'STAGING' &&
             onSimulateStaging != null &&
-            !paymentApproved)
+            !paymentApproved &&
+            !isExpired)
           TextButton.icon(
             key: const ValueKey('simulate-pix-staging'),
             onPressed: simulatingStaging ? null : onSimulateStaging,
@@ -315,16 +467,44 @@ class PixPaymentPresentation extends StatelessWidget {
               ),
             ),
           ),
-        if (errorMessage != null && createStatus != 'error')
+        if (!paymentApproved &&
+            !isExpired &&
+            onCancelOrder != null &&
+            createStatus != 'error')
+          TextButton.icon(
+            key: const ValueKey('pix-cancel-order-button'),
+            onPressed: isCancelling ? null : onCancelOrder,
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.error,
+            ),
+            icon: isCancelling
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.error,
+                    ),
+                  )
+                : const Icon(Icons.cancel_outlined, size: 16),
+            label: Text(
+              isCancelling ? 'Cancelando...' : 'Cancelar pedido',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        if (errorMessage != null && !isExpired && createStatus != 'error')
           TextButton(onPressed: onRetry, child: const Text('Tentar novamente')),
         if (!paymentApproved)
           TextButton(
             onPressed: () {
               Navigator.of(context).pop();
             },
-            child: Text(
-              createStatus == 'error' ? 'Fechar' : 'Fechar',
-              style: const TextStyle(
+            child: const Text(
+              'Fechar',
+              style: TextStyle(
                 color: AppColors.textSecondary,
               ),
             ),
