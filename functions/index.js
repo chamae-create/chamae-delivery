@@ -2,10 +2,11 @@ const {launchAmounts, assertLaunchDeclaration} = require("./launch-financial-pol
 const {prepareDelivery} = require("./delivery-service");
 const {prepareOrderAcceptance, assertStoreOpen, syncCustomerActiveOrder} = require("./order-acceptance");
 const {assertPurchasable, assertPixCanStart, updateActiveOrder,
-  savePixCreation, isCancelled, recordCancelledPayment} =
+  savePixCreation, isCancelled} =
     require("./order-cancellation-state");
 const {createOrderCancellation, cancelFromProvider} =
     require("./order-cancellation");
+const {confirmPaidPixOrderFromProvider, createPixPaymentVerification} = require("./pix-lifecycle");
 const {prepareCustomerEligibility, checkProductEligibility} =
     require("./customer-onboarding");
 const {isCommerciallyBlocked, categoryReviewRequired,
@@ -155,7 +156,15 @@ async function prepararFinanceiroPedido(transaction, orderRef, pedido) {
   } catch (error) {
     throw erroFinanceiro(error.acceptanceCode || error.message);
   }
-  const eligibility = await prepareCustomerEligibility(transaction, db, pedido);
+  let eligibility;
+  try {
+    eligibility = await prepareCustomerEligibility(transaction, db, pedido);
+  } catch (error) {
+    if (error instanceof HttpsError && error.code === "failed-precondition") {
+      throw erroFinanceiro(error.message);
+    }
+    throw error;
+  }
   if (snapshot.exists) {
     const dados = snapshot.data();
     conferirItensFinanceiros(pedido, dados);
@@ -1717,518 +1726,15 @@ exports.chamaeMercadoPagoWebhook = onRequest(
             }
 
 
-            const orderRef =
-
-                db.collection("orders").doc(
-
-                    externalReference,
-
-                );
-
-
             try {
-              await db.runTransaction(
-
-                  async (transaction) => {
-                    const snapshot =
-
-                        await transaction.get(
-
-                            orderRef,
-
-                        );
-
-
-                    if (!snapshot.exists) {
-                      console.error(
-
-                          "Pedido do Chamaê não encontrado.",
-
-                          {
-
-                            externalReference:
-
-                                externalReference,
-
-                            mercadoPagoOrderId:
-
-                                orderId,
-
-                          },
-
-                      );
-
-                      return;
-                    }
-
-
-                    const pedido =
-
-                        snapshot.data() || {};
-
-
-                    const orderIdSalvo =
-
-                        pedido.mercadoPagoOrderId ?
-
-                          pedido.mercadoPagoOrderId
-
-                              .toString() :
-
-                          "";
-
-
-                    // ======================================
-
-                    // VÍNCULO ENTRE ORDER E PEDIDO CHAMAÊ
-
-                    // ======================================
-
-
-                    if (
-
-                      !orderIdSalvo ||
-
-                      orderIdSalvo !== orderId
-
-                    ) {
-                      console.error(
-
-                          "Order não corresponde ao pedido salvo.",
-
-                          {
-
-                            externalReference:
-
-                                externalReference,
-
-                            orderRecebida:
-
-                                orderId,
-
-                            orderSalva:
-
-                                orderIdSalvo || null,
-
-                          },
-
-                      );
-
-                      return;
-                    }
-
-
-                    // ======================================
-
-                    // PAGAMENTO MISTO
-
-                    //
-
-                    // Por enquanto não marca o pedido inteiro
-
-                    // como pago. Será tratado depois.
-
-                    // ======================================
-
-
-                    if (
-
-                      pedido.splitPayment === true
-
-                    ) {
-                      console.warn(
-
-                          "Pagamento misto não será confirmado " +
-
-                          "como pagamento integral.",
-
-                          {
-
-                            externalReference:
-
-                                externalReference,
-
-                            mercadoPagoOrderId:
-
-                                orderId,
-
-                          },
-
-                      );
-
-                      return;
-                    }
-
-
-                    // ======================================
-
-                    // VALOR ESPERADO
-
-                    // ======================================
-
-
-                    const financeiroSnapshot = await transaction.get(
-                        db.collection("orderFinancials").doc(externalReference),
-                    );
-                    const financeiroSalvo = financeiroSnapshot.exists ?
-                      financeiroSnapshot.data() : null;
-                    if (financeiroSalvo) {
-                      conferirItensFinanceiros(pedido, financeiroSalvo);
-                    }
-
-                    const valorCongelado =
-
-                        Number(
-
-                            pedido
-
-                                .mercadoPagoAmountBRL,
-
-                        );
-
-
-                    // Cobranças antigas sem registro oficial mantêm o valor
-                    // congelado para não reprecificar PIX já emitidos.
-                    const valorEsperado = financeiroSalvo ?
-                      financeiroSalvo.totalBRL : valorCongelado;
-
-
-                    if (
-
-                      !Number.isFinite(
-
-                          valorEsperado,
-
-                      ) ||
-
-                      valorEsperado <= 0
-
-                    ) {
-                      console.error(
-
-                          "Pedido possui valor inválido.",
-
-                          {
-
-                            externalReference:
-
-                                externalReference,
-
-                          },
-
-                      );
-
-                      return;
-                    }
-
-
-                    if (
-
-                      !Number.isFinite(
-
-                          totalAmount,
-
-                      )
-
-                    ) {
-                      console.error(
-
-                          "Order possui valor inválido.",
-
-                          {
-
-                            orderId: orderId,
-
-                          },
-
-                      );
-
-                      return;
-                    }
-
-
-                    const centavosEsperados =
-
-                        Math.round(
-
-                            valorEsperado * 100,
-
-                        );
-
-
-                    const centavosRecebidos =
-
-                        Math.round(
-
-                            totalAmount * 100,
-
-                        );
-
-
-                    if (
-
-                      centavosEsperados !==
-
-                      centavosRecebidos
-
-                    ) {
-                      console.error(
-
-                          "Valor da Order não corresponde " +
-
-                          "ao pedido.",
-
-                          {
-
-                            externalReference:
-
-                                externalReference,
-
-                            esperado:
-
-                                valorEsperado,
-
-                            recebido:
-
-                                totalAmount,
-
-                          },
-
-                      );
-
-                      return;
-                    }
-
-
-                    // ======================================
-
-                    // IDEMPOTÊNCIA
-
-                    // ======================================
-
-                    if (pedido.paymentStatus === "Pago") {
-                      console.log(
-                          "Pedido já estava pago. " +
-                          "Webhook duplicado ignorado.",
-                          {
-                            externalReference: externalReference,
-                            mercadoPagoOrderId: orderId,
-                            stockProcessed:
-                                pedido.stockProcessed === true,
-                          },
-                      );
-
-                      return;
-                    }
-
-                    // ======================================
-
-                    // ESTOQUE DO PIX INTEGRAL
-
-                    // A confirmação do pagamento e a baixa de
-                    // estoque acontecem na MESMA transação.
-                    // Assim, um webhook repetido não baixa duas vezes.
-
-                    // ======================================
-
-                    if (isCancelled(pedido)) {
-                      await recordCancelledPayment(
-                          transaction, db, orderRef, pedido, {
-                            mercadoPagoOrderId: orderId,
-                            mercadoPagoPaymentId: pagamento.id || null,
-                            mercadoPagoStatus: status,
-                            mercadoPagoStatusDetail: statusDetail,
-                            mercadoPagoPaymentStatus: paymentStatus,
-                            paidAt: FieldValue.serverTimestamp(),
-                            mercadoPagoConfirmedAt:
-                              FieldValue.serverTimestamp(),
-                            paymentConfirmedBy: origemValidacao,
-                          }, financeiroSalvo);
-                      return;
-                    }
-                    const itens =
-                        agruparItensEstoque(pedido.itemsList);
-
-                    const itensValidados = [];
-                    let estoquePodeSerProcessado = true;
-                    let motivoRevisaoEstoque = null;
-
-                    if (!itens || itens.length === 0) {
-                      estoquePodeSerProcessado = false;
-                      motivoRevisaoEstoque = itens ?
-                        "PEDIDO_SEM_ITENS" : "ITEM_PEDIDO_INVALIDO";
-                    }
-
-                    for (const item of itens || []) {
-                      const productId = item.id;
-                      const quantity = item.quantity;
-
-                      const productRef =
-                          db.collection("products").doc(productId);
-
-                      const productSnapshot =
-                          await transaction.get(productRef);
-
-                      if (!productSnapshot.exists) {
-                        estoquePodeSerProcessado = false;
-                        motivoRevisaoEstoque =
-                            "PRODUTO_NAO_ENCONTRADO";
-                        break;
-                      }
-
-                      const product =
-                          productSnapshot.data() || {};
-
-                      const stockAtual = Number(product.stock);
-                      const reservadoAtual = Number(
-                          product.reservedStock || 0,
-                      );
-                      const disponivelAtual =
-                          stockAtual - reservadoAtual;
-
-                      if (
-                        !Number.isFinite(stockAtual) ||
-                        !Number.isFinite(reservadoAtual) ||
-                        reservadoAtual < 0 ||
-                        disponivelAtual < quantity
-                      ) {
-                        estoquePodeSerProcessado = false;
-                        motivoRevisaoEstoque =
-                            "ESTOQUE_INSUFICIENTE";
-                        break;
-                      }
-
-                      itensValidados.push({
-                        ref: productRef,
-                        quantity: quantity,
-                      });
-                    }
-
-                    // ======================================
-
-                    // CONFIRMAÇÃO DO PAGAMENTO
-
-                    // ======================================
-
-                    const atualizacao = {
-                      ...(financeiroSalvo ?
-                        camposFinanceirosPedido(pedido, financeiroSalvo) : {}),
-                      paymentStatus: "Pago",
-
-                      mercadoPagoOrderId: orderId,
-
-                      mercadoPagoPaymentId:
-                          pagamento.id || null,
-
-                      mercadoPagoStatus: status,
-
-                      mercadoPagoStatusDetail:
-                          statusDetail,
-
-                      mercadoPagoPaymentStatus:
-                          paymentStatus,
-
-                      mercadoPagoPaymentStatusDetail:
-                          paymentStatusDetail,
-
-                      mercadoPagoConfirmedAt:
-                          FieldValue.serverTimestamp(),
-
-                      paidAt:
-                          FieldValue.serverTimestamp(),
-
-                      paymentConfirmedBy:
-                          origemValidacao,
-
-                      updatedAt:
-                          FieldValue.serverTimestamp(),
-
-                      stockProcessed:
-                          estoquePodeSerProcessado,
-
-                      stockProcessingStatus:
-                          estoquePodeSerProcessado ?
-                            "processed" :
-                            "requires_review",
-
-                      stockProcessingError:
-                          estoquePodeSerProcessado ?
-                            null :
-                            motivoRevisaoEstoque,
-                    };
-
-                    if (estoquePodeSerProcessado) {
-                      atualizacao.stockProcessedAt =
-                          FieldValue.serverTimestamp();
-
-                      atualizacao.stockProcessedBy =
-                          "mercado_pago_webhook";
-
-                      for (const item of itensValidados) {
-                        transaction.update(
-                            item.ref,
-                            {
-                              stock: FieldValue.increment(
-                                  -item.quantity,
-                              ),
-                              salesCount: FieldValue.increment(
-                                  item.quantity,
-                              ),
-                            },
-                        );
-                      }
-
-                      if (
-                        pedido.status ===
-                        "Aguardando pagamento"
-                      ) {
-                        atualizacao.status = "Novo";
-                      }
-                    } else {
-                      console.error(
-                          "PIX pago, mas estoque exige revisão.",
-                          {
-                            externalReference:
-                                externalReference,
-                            mercadoPagoOrderId:
-                                orderId,
-                            motivo:
-                                motivoRevisaoEstoque,
-                          },
-                      );
-
-                      if (
-                        pedido.status ===
-                        "Aguardando pagamento"
-                      ) {
-                        atualizacao.status =
-                            "Revisão de estoque";
-                      }
-                    }
-
-                    transaction.update(
-                        orderRef,
-                        atualizacao,
-                    );
-
-                    console.log(
-                        "Pagamento PIX confirmado no Firestore.",
-                        {
-                          externalReference:
-                              externalReference,
-                          mercadoPagoOrderId:
-                              orderId,
-                          valorBRL:
-                              valorEsperado,
-                          origemValidacao:
-                              origemValidacao,
-                          stockProcessed:
-                              estoquePodeSerProcessado,
-                        },
-                    );
-                  },
-
+              const outcome = await confirmPaidPixOrderFromProvider(
+                  db, externalReference, order, origemValidacao, pixLifecycleHelpers,
               );
+              console.info("PIX webhook reconciliation", {
+                externalReference, confirmed: outcome.confirmed,
+                alreadyPaid: outcome.alreadyPaid === true,
+                stockProcessed: outcome.stockProcessed === true,
+              });
             } catch (error) {
               console.error(
 
@@ -4017,6 +3523,15 @@ Object.assign(exports, require("./delivery-pin-verification").createDeliveryPinV
 
 // H03 local integration: independent courier remuneration; no customer freight changes.
 Object.assign(exports, require("./courier-remuneration").createCourierRemuneration(db));
+
+const pixLifecycleHelpers = {
+  groupStockItems: agruparItensEstoque,
+  checkFinancial: conferirItensFinanceiros,
+  orderFinancialFields: camposFinanceirosPedido,
+};
+exports.chamaeVerificarPix = createPixPaymentVerification(db, {
+  mercadoPagoToken, helpers: pixLifecycleHelpers,
+});
 
 // Customer push registration and order status notifications.
 Object.assign(exports, require("./customer-push-notifications").createCustomerPushFunctions(db));

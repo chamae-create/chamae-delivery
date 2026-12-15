@@ -37,14 +37,14 @@ function buildOrderStatusNotification(status, orderId, friendlyId) {
       body: "Sua solicitação foi aceita e já está sendo preparada na Pit Stop V8.",
     };
   }
-  if (key === "saiu para entrega") {
+  if (key === "saiu para entrega" || key === "em entrega") {
     return {
       key: "saiu_para_entrega",
       title: `Pedido ${code} saiu para entrega`,
       body: "O entregador já está a caminho do seu endereço.",
     };
   }
-  if (key === "concluido" || key === "entregue") {
+  if (key === "concluido" || key === "entregue" || key === "delivered") {
     return {
       key: "entregue",
       title: `Pedido ${code} entregue`,
@@ -151,6 +151,10 @@ async function notifyOrderStatusChange(db, event, messaging = null) {
   if (!messageContent) {
     return {sent: 0, failed: 0, reason: "untracked_status"};
   }
+  const previousMilestone = buildOrderStatusNotification(prevStatus, orderId, before.id);
+  if (previousMilestone?.key === messageContent.key) {
+    return {sent: 0, failed: 0, reason: "status_unchanged"};
+  }
 
   const customerUid = typeof after.customerUid === "string" ?
     after.customerUid.trim() : "";
@@ -205,6 +209,13 @@ async function notifyOrderStatusChange(db, event, messaging = null) {
   };
 
   const response = await sender.sendEachForMulticast(payload);
+  if (response.failureCount > 0 && !messaging) {
+    const codes = [...new Set((response.responses || [])
+        .map((item) => item?.error?.code).filter(Boolean))];
+    console.warn("Order status push delivery rejected", {
+      orderId, stage: messageContent.key, failed: response.failureCount, codes,
+    });
+  }
   const invalidTokens = [];
   if (Array.isArray(response.responses)) {
     response.responses.forEach((item, index) => {

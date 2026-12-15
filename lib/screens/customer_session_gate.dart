@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../l10n/customer_localizations.dart';
 import '../data/binational_identity.dart';
 import 'package:flutter/material.dart';
@@ -82,13 +84,7 @@ class _CustomerSessionGateState extends State<CustomerSessionGate>
     if (state == AppLifecycleState.resumed &&
         _auth.current?.anonymous == false) {
       _recheck();
-      OrderNotifications? push;
-      try {
-        push = FirebaseCustomerPushNotifications.instance;
-      } catch (_) {}
-      if (push != null) {
-        FirebaseCustomerPushNotifications.ensureRegisteredSilently();
-      }
+      unawaited(FirebaseCustomerPushNotifications.ensureRegisteredSilently());
     }
   }
 
@@ -272,6 +268,7 @@ class _CustomerSessionGateState extends State<CustomerSessionGate>
                 FirebaseCustomerOnboarding();
             _workspace =
                 widget.workspace?.call(user.uid) ?? FirebaseCustomerWorkspace();
+            unawaited(FirebaseCustomerPushNotifications.ensureRegisteredSilently());
             _future = _load();
           }
           return FutureBuilder<_Journey>(

@@ -8,6 +8,7 @@ const {
   PIX_EXPIRATION_MS,
   PIX_EXPIRATION_GRACE_MS,
   computePixExpiresAt,
+  confirmPaidPixOrderFromProvider,
   expirePixOrderIfDue,
   cancelOrderByCustomer,
 } = require("../pix-lifecycle");
@@ -213,6 +214,15 @@ describe("PIX 5-minute expiration & customer cancellation", () => {
     const saved = db._store.get("orders/ord2");
     assert.equal(saved.status, "Novo");
     assert.equal(saved.paymentStatus, "Pago");
+    assert.equal(saved.storeId, "pitstop-v8");
+    assert.ok(saved.createdAt);
+    assert.equal(db._store.get("products/prod1").stock, 8);
+    db._store.set("orders/ord2", {...saved, status: "Em Separação"});
+    const provider = await (await fetchImpl()).json();
+    const replay = await confirmPaidPixOrderFromProvider(
+        db, "ord2", provider, "webhook", sharedHelpers);
+    assert.equal(replay.alreadyPaid, true);
+    assert.equal(db._store.get("orders/ord2").status, "Em Separação");
     assert.equal(db._store.get("products/prod1").stock, 8);
   });
 

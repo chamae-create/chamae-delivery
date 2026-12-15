@@ -218,6 +218,26 @@ function extractRefundId(data, fallbackOrderId) {
   return fallbackOrderId || null;
 }
 
+/** Resolve display fields without reopening a cancelled or advanced order. */
+function paidPixAttendanceFields(order, financial, stockReady) {
+  const fields = {};
+  const storeId = [financial?.storeId, order.storeId]
+      .find((id) => typeof id === "string" && VALID_ORDER_ID_RE.test(id)) ||
+      "pitstop-v8";
+  if (order.storeId !== storeId) fields.storeId = storeId;
+  if (!(order.createdAt instanceof Timestamp)) {
+    const original = toMillis(order.createdAt);
+    fields.createdAt = original != null && original > 0 && original <= Date.now() ?
+      Timestamp.fromMillis(original) : FieldValue.serverTimestamp();
+  }
+  const status = String(order.status ?? "").trim().toLowerCase();
+  if (["", "aguardando pagamento", "pending", "novo"].includes(status)) {
+    const target = stockReady ? "Novo" : "Revisão de estoque";
+    if (order.status !== target) fields.status = target;
+  }
+  return fields;
+}
+
 /**
  * Confirma um pedido PIX pago no Firestore de forma transacional e idempotente.
  * Utilizado tanto na reconciliação de expiração (pagamento nos segundos finais)
@@ -236,7 +256,10 @@ async function confirmPaidPixOrderFromProvider(db, orderId, mpOrder, origemValid
   const paymentMethod = pagamento.payment_method || {};
   const paymentMethodId = String(paymentMethod.id || "").toLowerCase();
   const paymentMethodType = String(paymentMethod.type || "").toLowerCase();
-  if (!mpOrderId || paymentMethodId !== "pix" || paymentMethodType !== "bank_transfer") {
+  if (!isMpOrderPaid(mpOrder) || !mpOrderId ||
+      (mpOrder.external_reference != null && mpOrder.external_reference !== orderId) ||
+      (mpOrder.processing_mode && mpOrder.processing_mode !== "automatic") ||
+      paymentMethodId !== "pix" || paymentMethodType !== "bank_transfer") {
     return {confirmed: false};
   }
   const orderRef = db.collection("orders").doc(orderId);
@@ -263,6 +286,11 @@ async function confirmPaidPixOrderFromProvider(db, orderId, mpOrder, origemValid
       return {confirmed: false};
     }
     if (pedido.paymentStatus === "Pago") {
+      if (!isCancelled(pedido)) {
+        const fields = paidPixAttendanceFields(
+            pedido, financeiroSalvo, pedido.stockProcessed === true);
+        if (Object.keys(fields).length) transaction.update(orderRef, fields);
+      }
       return {confirmed: true, alreadyPaid: true, stockProcessed: pedido.stockProcessed === true};
     }
     if (isCancelled(pedido)) {
@@ -314,6 +342,7 @@ async function confirmPaidPixOrderFromProvider(db, orderId, mpOrder, origemValid
 
     const atualizacao = {
       ...(financeiroSalvo ? helpers.orderFinancialFields(pedido, financeiroSalvo) : {}),
+      ...paidPixAttendanceFields(pedido, financeiroSalvo, estoquePodeSerProcessado),
       paymentStatus: "Pago",
       mercadoPagoOrderId: mpOrderId,
       mercadoPagoPaymentId: pagamento.id || null,
@@ -339,11 +368,6 @@ async function confirmPaidPixOrderFromProvider(db, orderId, mpOrder, origemValid
           salesCount: FieldValue.increment(item.quantity),
         });
       }
-      if (pedido.status === "Aguardando pagamento") {
-        atualizacao.status = "Novo";
-      }
-    } else if (pedido.status === "Aguardando pagamento") {
-      atualizacao.status = "Revisão de estoque";
     }
 
     transaction.update(orderRef, atualizacao);
@@ -983,8 +1007,47 @@ async function cancelOrderByCustomer(db, request, mpToken, helpers, options = {}
  * @param {Object} config Configuração com secrets e helpers compartilhados.
  * @return {Object} Mapa de funções exportáveis.
  */
+function createPixPaymentVerification(db, {mercadoPagoToken, helpers}) {
+  return onCall(
+        {region: "southamerica-east1", secrets: [mercadoPagoToken], maxInstances: 10},
+        async (request) => {
+          const uid = request.auth?.uid;
+          if (!uid) {
+            throw new HttpsError("unauthenticated", "Faça login para verificar o pagamento PIX.");
+          }
+          const orderId = typeof request.data?.orderId === "string" ?
+            request.data.orderId.trim() : "";
+          if (!VALID_ORDER_ID_RE.test(orderId)) {
+            throw new HttpsError("invalid-argument", "Informe o identificador válido do pedido.");
+          }
+          const snap = await db.collection("orders").doc(orderId).get();
+          if (!snap.exists) throw new HttpsError("not-found", "Pedido não encontrado.");
+          const order = snap.data();
+          if (order.customerUid !== uid) {
+            throw new HttpsError("permission-denied", "Este pedido não pertence à sua conta.");
+          }
+          if (order.pixRequested !== true || order.splitPayment === true || isCancelled(order)) {
+            return {confirmed: false};
+          }
+          if (order.paymentStatus === "Pago" && order.stockProcessed === true &&
+              Object.keys(paidPixAttendanceFields(order, null, true)).length === 0) {
+            return {confirmed: true, alreadyPaid: true};
+          }
+          const providerId = order.mercadoPagoOrderId;
+          if (typeof providerId !== "string" || !VALID_ORDER_ID_RE.test(providerId)) return {confirmed: false};
+          const lookup = await fetchMercadoPagoOrder(providerId, mercadoPagoToken.value(), fetch);
+          if (!lookup.ok) {
+            throw new HttpsError("unavailable", "Não foi possível verificar o PIX agora.");
+          }
+          if (lookup.data?.external_reference !== orderId) return {confirmed: false};
+          return confirmPaidPixOrderFromProvider(db, orderId, lookup.data, "app_pix_verification", helpers);
+        },
+  );
+}
+
 function createPixLifecycleFunctions(db, {mercadoPagoToken, helpers}) {
   return {
+    chamaeVerificarPix: createPixPaymentVerification(db, {mercadoPagoToken, helpers}),
     chamaeExpirarPedidosPix: onSchedule(
         {
           schedule: "every 1 minutes",
@@ -1043,5 +1106,6 @@ module.exports = {
   expirePixOrderIfDue,
   scanAndExpirePixOrders,
   cancelOrderByCustomer,
+  createPixPaymentVerification,
   createPixLifecycleFunctions,
 };

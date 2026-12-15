@@ -83,7 +83,8 @@ class FirebaseCustomerPushNotifications implements OrderNotifications {
         _listenersAttached = true;
 
         messaging.onTokenRefresh.listen((token) {
-          unawaited(_persistToken(token));
+          final uid = _authenticatedUid();
+          if (uid != null) unawaited(_persistToken(token, uid));
         });
 
         FirebaseMessaging.onMessage.listen((message) {
@@ -119,30 +120,36 @@ class FirebaseCustomerPushNotifications implements OrderNotifications {
         }
       }
 
-      await ensureRegisteredSilently();
+      await requestForOrder('session');
     } catch (_) {
       // Never block app navigation when push services are unavailable.
     }
   }
 
   static Future<void> ensureRegisteredSilently() async {
-    try {
-      await instance.requestForOrder('session');
-    } catch (_) {}
+    await instance._register(askPermission: false);
   }
 
   @override
-  Future<OrderNotificationPermission> requestForOrder(String orderId) async {
-    if (Firebase.apps.isEmpty) {
-      return OrderNotificationPermission.unavailable;
-    }
+  Future<OrderNotificationPermission> requestForOrder(String orderId) =>
+      _register(askPermission: true);
+
+  String? _authenticatedUid() {
+    if (Firebase.apps.isEmpty) return null;
+    final user = FirebaseAuth.instance.currentUser;
+    return user == null || user.isAnonymous ? null : user.uid;
+  }
+
+  Future<OrderNotificationPermission> _register({
+    required bool askPermission,
+  }) async {
     try {
+      final uid = _authenticatedUid();
+      if (uid == null) return OrderNotificationPermission.unavailable;
       final messaging = FirebaseMessaging.instance;
-      final settings = await messaging.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
-      );
+      final settings = askPermission
+          ? await messaging.requestPermission(alert: true, badge: true, sound: true)
+          : await messaging.getNotificationSettings();
       final granted =
           settings.authorizationStatus == AuthorizationStatus.authorized ||
               settings.authorizationStatus == AuthorizationStatus.provisional;
@@ -150,35 +157,43 @@ class FirebaseCustomerPushNotifications implements OrderNotifications {
         return OrderNotificationPermission.denied;
       }
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+        String? apns;
         for (var i = 0; i < 6; i++) {
-          final apns = await messaging.getAPNSToken();
+          if (_authenticatedUid() != uid) {
+            return OrderNotificationPermission.unavailable;
+          }
+          apns = await messaging.getAPNSToken();
           if (apns != null && apns.isNotEmpty) break;
           await Future<void>.delayed(const Duration(milliseconds: 500));
         }
+        if (apns == null || apns.isEmpty) {
+          return OrderNotificationPermission.unavailable;
+        }
       }
       final token = await messaging.getToken();
-      if (token != null && token.trim().length >= 20) {
-        await _persistToken(token.trim());
-      }
-      return OrderNotificationPermission.granted;
+      final registered = token != null && await _persistToken(token, uid);
+      return registered
+          ? OrderNotificationPermission.granted
+          : OrderNotificationPermission.unavailable;
     } catch (_) {
       return OrderNotificationPermission.unavailable;
     }
   }
 
-  Future<void> _persistToken(String token) async {
-    if (Firebase.apps.isEmpty) return;
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null || user.isAnonymous || token.trim().length < 20) return;
+  Future<bool> _persistToken(String token, String uid) async {
     try {
-      await FirebaseFunctions.instanceFor(region: 'southamerica-east1')
+      if (_authenticatedUid() != uid || token.trim().length < 20) return false;
+      final response = await FirebaseFunctions.instanceFor(region: 'southamerica-east1')
           .httpsCallable('chamaeRegistrarTokenPushCliente')
           .call<dynamic>({
         'token': token.trim(),
         'platform': _platformName,
       }).timeout(const Duration(seconds: 12));
+      final data = response.data;
+      return data is Map && data['registered'] == true;
     } catch (_) {
       // Silent retry will happen on next token refresh or session resume.
+      return false;
     }
   }
 }

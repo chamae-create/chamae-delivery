@@ -14,6 +14,7 @@ test("buildOrderStatusNotification maps tracked stages accurately", () => {
 
   const route = buildOrderStatusNotification("Saiu para Entrega", "abc", "#CH-01");
   assert.equal(route.key, "saiu_para_entrega");
+  assert.equal(buildOrderStatusNotification("Em Entrega", "abc").key, route.key);
 
   const done = buildOrderStatusNotification("Concluído", "abc", "#CH-01");
   assert.equal(done.key, "entregue");
@@ -25,6 +26,14 @@ test("buildOrderStatusNotification maps tracked stages accurately", () => {
   assert.equal(cancelled.key, "cancelado");
 
   assert.equal(buildOrderStatusNotification("Novo", "abc", "#CH-01"), null);
+});
+
+test("equivalent delivery labels do not send the same milestone again", async () => {
+  const result = await notifyOrderStatusChange({}, {data: {
+    before: {exists: true, data: () => ({status: "Saiu para Entrega"})},
+    after: {exists: true, data: () => ({status: "Em Entrega"})},
+  }});
+  assert.equal(result.reason, "status_unchanged");
 });
 
 test("collectCustomerTokens deduplicates single token and token arrays", () => {

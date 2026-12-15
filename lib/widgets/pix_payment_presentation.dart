@@ -17,6 +17,9 @@ class PixPaymentPresentation extends StatelessWidget {
   final bool isCheckingExpiration;
   final bool isCancelling;
   final VoidCallback? onCancelOrder;
+  final VoidCallback? onVerifyPayment;
+  final bool verifyingPayment;
+  final String? verificationMessage;
 
   const PixPaymentPresentation({
     super.key,
@@ -35,6 +38,9 @@ class PixPaymentPresentation extends StatelessWidget {
     this.isCheckingExpiration = false,
     this.isCancelling = false,
     this.onCancelOrder,
+    this.onVerifyPayment,
+    this.verifyingPayment = false,
+    this.verificationMessage,
   });
 
   static String formatCountdown(Duration duration) {
@@ -443,6 +449,13 @@ class PixPaymentPresentation extends StatelessWidget {
         ),
       ),
       actions: [
+        if (verificationMessage != null && !paymentApproved && !isExpired)
+          Text(verificationMessage!, textAlign: TextAlign.center),
+        if (onVerifyPayment != null)
+          TextButton(
+            onPressed: verifyingPayment ? null : onVerifyPayment,
+            child: Text(verifyingPayment ? 'Consultando PIX…' : 'Já paguei · verificar'),
+          ),
         if (const String.fromEnvironment('CHAMAE_ENV') == 'STAGING' &&
             onSimulateStaging != null &&
             !paymentApproved &&

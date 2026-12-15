@@ -71,6 +71,8 @@ class PixPaymentDialogState extends State<PixPaymentDialog> {
   bool _isCheckingExpiration = false;
   bool _expirationTriggered = false;
   bool _isCancelling = false;
+  bool _verifyingPayment = false;
+  String? _verificationMessage;
   DateTime? _pixExpiresAt;
   Duration? _remainingDuration;
   String? _authorizedCustomerUid;
@@ -201,6 +203,35 @@ class PixPaymentDialogState extends State<PixPaymentDialog> {
     }).timeout(const Duration(seconds: 20));
     final raw = response.data;
     return raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+  }
+
+  Future<void> _verifyPayment() async {
+    final owner = _authorizedCustomerUid;
+    if (_verifyingPayment || _paymentApproved || _isExpired ||
+        owner == null || _currentUid != owner || _resolvedDocumentId.isEmpty) {
+      return;
+    }
+    setState(() {
+      _verifyingPayment = true;
+      _verificationMessage = null;
+    });
+    try {
+      final response = await FirebaseFunctions.instanceFor(region: 'southamerica-east1')
+          .httpsCallable('chamaeVerificarPix')
+          .call<dynamic>({'orderId': _resolvedDocumentId})
+          .timeout(const Duration(seconds: 15));
+      if (!mounted || _currentUid != owner || _paymentApproved || _isExpired) return;
+      final data = response.data;
+      setState(() => _verificationMessage = data is Map && data['confirmed'] == true
+          ? 'PIX recebido. Aguardando atualização do pedido.'
+          : 'Ainda não recebemos a confirmação do PIX.');
+    } catch (_) {
+      if (mounted && _currentUid == owner && !_paymentApproved && !_isExpired) {
+        setState(() => _verificationMessage = 'Não foi possível verificar o PIX agora.');
+      }
+    } finally {
+      if (mounted) setState(() => _verifyingPayment = false);
+    }
   }
 
   Future<void> _triggerExpirationCheck() async {
@@ -509,6 +540,12 @@ class PixPaymentDialogState extends State<PixPaymentDialog> {
       createStatus: _createStatus,
       paymentStatus: _paymentStatus,
       paymentApproved: _paymentApproved,
+      onVerifyPayment: !_paymentApproved && !_isExpired &&
+              !_isCancelling && _qrCode?.isNotEmpty == true && _paymentStatus != 'Pago'
+          ? _verifyPayment
+          : null,
+      verifyingPayment: _verifyingPayment,
+      verificationMessage: _verificationMessage,
       errorMessage: _errorMessage,
       simulatingStaging: _simulatingStaging,
       remainingDuration: _remainingDuration,
