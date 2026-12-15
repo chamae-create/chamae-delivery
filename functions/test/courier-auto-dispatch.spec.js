@@ -497,4 +497,90 @@ describe("Automatic delivery offer dispatch & COURIER_NOT_ELIGIBLE fix", () => {
         (err) => err.code === "failed-precondition",
     );
   });
+
+  it("reproduces and fixes production #CH-AHLVHJZM open-pool acceptance when operationalOrderIds was absent and sanitizes deliveryArea", async () => {
+    const seeded = seedBase();
+    // Exact production state of #CH-AHLVHJZM: order had displayOrderId "V8-0001" without operationalOrderIds doc
+    seeded["orders/AhlVHjzMGgd4YO1c6JnX"] = {
+      ...seeded["orders/AhlVHjzMGgd4YO1c6JnX"],
+      displayOrderId: "V8-0001",
+      status: "Em Separação",
+      customerPhone: "+5567999991234",
+      deliveryDistanceMeters: 373,
+      routingProvider: "google-routes",
+      address: "Avenida Presidente Vargas, 92 - Centro",
+      deliveryAddress: {
+        latitude: -22.5361,
+        longitude: -55.7256,
+        street: "Avenida Presidente Vargas",
+        number: "92",
+        neighborhood: "Centro",
+        district: "Centro",
+        city: "Ponta Porã",
+        countryCode: "BR",
+        addressText: "Avenida Presidente Vargas, 92 - Centro",
+      },
+    };
+    seeded[`deliveryQuotes/${"a".repeat(64)}`].distanceMeters = 373;
+    const db = createFakeFirestore(seeded);
+
+    const pub = await ensureOpenOfferForOrder(db, "AhlVHjzMGgd4YO1c6JnX");
+    assert.equal(pub.published, true);
+    assert.equal(pub.displayOrderId, "V8-0001");
+
+    // Simulate missing operationalOrderIds doc even after offer already existed (exact production state)
+    db._store.delete("operationalOrderIds/AhlVHjzMGgd4YO1c6JnX");
+
+    const pitstopUid = "Oc1H8dmhBOOAatyjZy2DA7HecD23";
+    const testeUid = "g8ZmMdKeYgUWO4eFNnXoNijvBya2";
+    const listed = await listOffers(db, courierRequest(pitstopUid));
+    assert.equal(listed.offers.length, 1);
+    assert.equal(listed.offers[0].friendlyOrderId, "#CH-AHLVHJZM");
+    assert.equal(listed.offers[0].pickupLabel, "Pit Stop V8");
+    assert.equal(listed.offers[0].deliveryArea, "Centro · Ponta Porã");
+    assert.equal(JSON.stringify(listed.offers[0]).includes("999991234"), false);
+
+    // Accept using raw Firestore pool digest (as watched via watchOpenOffers snapshots)
+    const rawPoolOffer = db._store.get("courierOffers/pool_AhlVHjzMGgd4YO1c6JnX");
+    const res = await decide(
+        db,
+        courierRequest(pitstopUid, {
+          requestId: "req_prod_ahlvhjzm_0001",
+          offerId: "pool_AhlVHjzMGgd4YO1c6JnX",
+          offerRevision: rawPoolOffer.revision,
+          termsDigest: rawPoolOffer.terms.digest,
+          decision: "accept",
+        }),
+    );
+    assert.equal(res.status, "accepted");
+    assert.equal(res.displayOrderId, "V8-0001");
+    assert.ok(db._store.get("operationalOrderIds/AhlVHjzMGgd4YO1c6JnX"));
+
+    const acceptedOffer = db._store.get("courierOffers/pool_AhlVHjzMGgd4YO1c6JnX");
+    assert.equal(acceptedOffer.status, "accepted");
+    assert.equal(acceptedOffer.courierUid, pitstopUid);
+    assert.ok(acceptedOffer.acceptedAt);
+
+    const assignedOrder = db._store.get("orders/AhlVHjzMGgd4YO1c6JnX");
+    assert.equal(assignedOrder.courierUid, pitstopUid);
+    assert.equal(assignedOrder.courierName, "PITSTOP V8");
+    assert.ok(assignedOrder.assignedAt);
+
+    // Second courier gets human-readable Portuguese error message
+    await assert.rejects(
+        () => decide(
+            db,
+            courierRequest(testeUid, {
+              requestId: "req_prod_ahlvhjzm_0002",
+              offerId: "pool_AhlVHjzMGgd4YO1c6JnX",
+              offerRevision: rawPoolOffer.revision,
+              termsDigest: rawPoolOffer.terms.digest,
+              decision: "accept",
+            }),
+        ),
+        (err) => err.code === "already-exists" &&
+          err.details?.reason === "OFFER_ALREADY_TAKEN" &&
+          err.message.includes("já foi aceita por outro entregador"),
+    );
+  });
 });

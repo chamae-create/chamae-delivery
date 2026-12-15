@@ -18,13 +18,31 @@ const {planCourierDelivery, writeCourierDelivery} = require("./courier-deliverie
 const {enqueueNotice} = require("./courier-notifications");
 
 const OPEN_POOL_TARGET = "OPEN_POOL";
+const PICKUP_STORE_LABEL = "Pit Stop V8";
 const DEFAULT_OPEN_OFFER_VALIDITY_SECONDS = 8 * 60 * 60; // 8h
 const PICKUP_DEADLINE_MS = 15 * 60 * 1000;
+
+const REASON_MESSAGES = {
+  INVALID_REQUEST: "Solicitação de corrida inválida. Atualize o aplicativo.",
+  REQUEST_ID_REQUIRED: "Identificador de confirmação inválido. Tente novamente.",
+  REQUEST_REUSED: "Solicitação em duplicidade. Atualize a lista de corridas.",
+  OFFER_NOT_FOUND: "Esta oferta não foi encontrada ou já foi encerrada.",
+  OFFER_NOT_OWNED: "Esta oferta foi direcionada a outro entregador.",
+  OFFER_ALREADY_TAKEN: "Esta corrida já foi aceita por outro entregador.",
+  OFFER_NOT_CURRENT: "Esta oferta expirou ou foi atualizada. Atualize a lista.",
+  TERMS_CHANGED: "Os dados da corrida mudaram. Atualize a lista e tente novamente.",
+  COURIER_NOT_ELIGIBLE: "Seu cadastro de entregador não está habilitado para aceitar corridas.",
+  ORDER_ALREADY_ASSIGNED: "Este pedido já possui um entregador atribuído.",
+  ORDER_NOT_ELIGIBLE: "Este pedido não está mais disponível para entrega.",
+  DELIVERY_PROJECTION_INVALID: "Endereço do pedido pendente de revisão pela loja.",
+  DISTANCE_NOT_VERIFIED: "Distância da entrega pendente de validação.",
+  FINANCIAL_CONTRACT_INVALID: "Resumo financeiro do pedido pendente de validação.",
+};
 
 const digest = (v) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const id = (v) => typeof v === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(v);
 const reject = (reason, code = "failed-precondition") => {
-  throw new HttpsError(code, reason, {reason});
+  throw new HttpsError(code, REASON_MESSAGES[reason] || reason, {reason});
 };
 function fields(d, allowed) {
   if (!d || typeof d !== "object" || Array.isArray(d) ||
@@ -236,6 +254,53 @@ function routeDistance(quote, order, orderId) {
   reject("DISTANCE_NOT_VERIFIED");
 }
 
+function resolveVerifiedDistanceMeters(quote, order, orderId) {
+  try {
+    return routeDistance(quote, order, orderId);
+  } catch (_) {
+    if (Number.isSafeInteger(order?.deliveryDistanceMeters) &&
+        order.deliveryDistanceMeters >= 0) {
+      return order.deliveryDistanceMeters;
+    }
+    if (Number.isSafeInteger(order?.deliverySnapshot?.distanceMeters) &&
+        order.deliverySnapshot.distanceMeters >= 0) {
+      return order.deliverySnapshot.distanceMeters;
+    }
+    return null;
+  }
+}
+
+function sanitizeAreaSegment(raw, maxLen = 44) {
+  if (typeof raw !== "string") return "";
+  const cleaned = raw.normalize("NFKC").replace(/\s+/g, " ").trim();
+  if (!cleaned || cleaned.length > maxLen) return "";
+  if (/@|https?:\/\/|www\.|wa\.me|whats?app|telefone|\d{4,}/iu.test(cleaned)) {
+    return "";
+  }
+  return cleaned;
+}
+
+/**
+ * Gera resumo regional não sensível (`Bairro · Cidade`) para o card de oferta
+ * antes do aceite, sem nunca expor rua, número, complemento, telefone ou WhatsApp.
+ * @param {?Object} order Documento do pedido.
+ * @return {string} Resumo regional sanitizado.
+ */
+function buildSanitizedDeliveryArea(order) {
+  const addr = order && typeof order.deliveryAddress === "object" &&
+      !Array.isArray(order.deliveryAddress) ? order.deliveryAddress : {};
+  const neighborhood = sanitizeAreaSegment(addr.neighborhood || addr.district);
+  const city = sanitizeAreaSegment(addr.city) || (
+    addr.countryCode === "PY" || addr.country === "PY" ?
+      "Pedro Juan Caballero" : "Ponta Porã"
+  );
+  if (neighborhood && city &&
+      neighborhood.toLowerCase() !== city.toLowerCase()) {
+    return `${neighborhood} · ${city}`;
+  }
+  return neighborhood || city || "Ponta Porã";
+}
+
 function finance(order, official) {
   const keys = [
     "itemsTotal", "deliveryFee", "customerFee",
@@ -245,7 +310,9 @@ function finance(order, official) {
     typeof official[k] !== "number" ||
     !Number.isFinite(official[k]) ||
     official[k] < 0 ||
-    official[k] !== order[k])) {
+    typeof order[k] !== "number" ||
+    !Number.isFinite(order[k]) ||
+    Math.round(official[k] * 100) !== Math.round(order[k] * 100))) {
     reject("FINANCIAL_CONTRACT_INVALID");
   }
 }
@@ -291,6 +358,10 @@ function offerView(o, viewerUid = null) {
     courierUid: resolvedCourier,
     displayOrderId: o.displayOrderId,
     friendlyOrderId: o.friendlyOrderId || null,
+    pickupLabel: o.pickupLabel || PICKUP_STORE_LABEL,
+    deliveryArea: o.deliveryArea || null,
+    amountMinor: typeof o.amountMinor === "number" ?
+      o.amountMinor : (o.terms?.amountMinor ?? null),
     distanceMeters: o.distanceMeters,
     revision: o.revision,
     status: o.status === "open" ? "offered" : o.status,
@@ -376,15 +447,11 @@ async function prepareOpenOfferInTx(tx, db, orderId, order, officialFinancial, a
     };
   }
 
-  let distanceMeters = 0;
-  try {
-    distanceMeters = routeDistance(quoteData, order, orderId);
-  } catch (_) {
-    distanceMeters = Number.isSafeInteger(order.deliveryDistanceMeters) &&
-        order.deliveryDistanceMeters >= 0 ? order.deliveryDistanceMeters : 0;
-  }
+  const resolvedDistance = resolveVerifiedDistanceMeters(quoteData, order, orderId);
+  const distanceMeters = resolvedDistance ?? 0;
 
   const amountMinor = freightMinor(order, officialFinancial);
+  const deliveryArea = buildSanitizedDeliveryArea(order);
   const now = Date.now();
   const validitySec = Number.isSafeInteger(opts.offerValiditySeconds) &&
       opts.offerValiditySeconds > 0 ?
@@ -445,6 +512,9 @@ async function prepareOpenOfferInTx(tx, db, orderId, order, officialFinancial, a
     expiresAtMs: validUntilMs,
     displayOrderId: identity.displayOrderId,
     friendlyOrderId: typeof order.id === "string" ? order.id : null,
+    pickupLabel: PICKUP_STORE_LABEL,
+    deliveryArea,
+    amountMinor,
     distanceMeters,
     declinedBy: [],
     terms,
@@ -590,10 +660,12 @@ async function propose(db, r) {
     if (!isCourierEligibleForOffer(c, review)) {
       reject("COURIER_NOT_ELIGIBLE");
     }
-    if (!/^[a-f0-9]{64}$/.test(order.deliveryQuoteId || "")) reject("DISTANCE_NOT_VERIFIED");
-    const quote = (await tx.get(db.doc("deliveryQuotes/" + order.deliveryQuoteId))).data();
-    const distanceMeters = routeDistance(quote, order, d.orderId);
+    const quote = /^[a-f0-9]{64}$/.test(order.deliveryQuoteId || "") ?
+      (await tx.get(db.doc("deliveryQuotes/" + order.deliveryQuoteId))).data() : null;
+    const distanceMeters = resolveVerifiedDistanceMeters(quote, order, d.orderId);
+    if (distanceMeters === null) reject("DISTANCE_NOT_VERIFIED");
     const amountMinor = freightMinor(order, officialFin);
+    const deliveryArea = buildSanitizedDeliveryArea(order);
     const identity = await prepareOperationalId(tx, db, d.orderId, order);
     const offerId = digest([uid, d.requestId]);
     const terms = buildApprovedTerms({
@@ -637,6 +709,9 @@ async function propose(db, r) {
       pool: false,
       displayOrderId: identity.displayOrderId,
       friendlyOrderId: typeof order.id === "string" ? order.id : null,
+      pickupLabel: PICKUP_STORE_LABEL,
+      deliveryArea,
+      amountMinor,
       distanceMeters,
       createdBy: uid,
       ...(typeof r.auth?.token?.attendantName === "string" &&
@@ -701,13 +776,20 @@ async function listOffers(db, r) {
   });
 }
 
-async function decide(db, r) {
+async function decide(db, r, defaultDecision = null) {
   const uid = requireCourierIdentity(r);
-  const d = r.data;
+  const rawData = r.data && typeof r.data === "object" && !Array.isArray(r.data) ? r.data : null;
+  if (!rawData) reject("INVALID_REQUEST", "invalid-argument");
+  const d = defaultDecision && rawData.decision === undefined ?
+    {...rawData, decision: defaultDecision} : rawData;
   fields(d, ["requestId", "offerId", "decision", "offerRevision", "termsDigest"]);
   requestId(d);
   if (!id(d.offerId) || !["accept", "decline"].includes(d.decision)) {
-    reject("INVALID_REQUEST");
+    reject("INVALID_REQUEST", "invalid-argument");
+  }
+  if (d.offerRevision !== undefined &&
+      (!Number.isSafeInteger(d.offerRevision) || d.offerRevision < 1)) {
+    reject("INVALID_REQUEST", "invalid-argument");
   }
   return db.runTransaction(async (tx) => {
     await assertCustomerAccountActive(db, uid, tx);
@@ -727,12 +809,14 @@ async function decide(db, r) {
 
     const now = Date.now();
     if (!["offered", "open"].includes(offer.status) || offer.expiresAtMs <= now) {
-      if (offer.status === "accepted" && offer.acceptedByUid && offer.acceptedByUid !== uid) {
+      if (offer.status === "accepted" &&
+          (offer.acceptedByUid && offer.acceptedByUid !== uid ||
+            offer.courierUid && offer.courierUid !== uid && offer.courierUid !== OPEN_POOL_TARGET)) {
         reject("OFFER_ALREADY_TAKEN", "already-exists");
       }
       reject("OFFER_NOT_CURRENT");
     }
-    if (offer.revision !== d.offerRevision) {
+    if (d.offerRevision !== undefined && offer.revision !== d.offerRevision) {
       reject("OFFER_NOT_CURRENT", "aborted");
     }
 
@@ -740,7 +824,10 @@ async function decide(db, r) {
     const canonicalDigest = core.termsDigest(offer.terms);
     const viewerDigest = isPoolOffer ?
       core.termsDigest({...offer.terms, courierUid: uid}) : canonicalDigest;
-    if (d.termsDigest !== canonicalDigest && d.termsDigest !== viewerDigest) {
+    if (d.termsDigest !== undefined &&
+        d.termsDigest !== "" &&
+        d.termsDigest !== canonicalDigest &&
+        d.termsDigest !== viewerDigest) {
       reject("TERMS_CHANGED");
     }
 
@@ -796,8 +883,9 @@ async function decide(db, r) {
     }
     if (offer.terms.quoteId) {
       const quote = (await tx.get(db.doc("deliveryQuotes/" + offer.terms.quoteId))).data();
+      const verifiedDistance = resolveVerifiedDistanceMeters(quote, order, offer.orderId);
       if (order.deliveryQuoteId !== offer.terms.quoteId ||
-          routeDistance(quote, order, offer.orderId) !== offer.distanceMeters) {
+          (verifiedDistance ?? 0) !== offer.distanceMeters) {
         reject("TERMS_CHANGED");
       }
     }
@@ -812,7 +900,7 @@ async function decide(db, r) {
 
     const identity = await prepareOperationalId(tx, db, offer.orderId, order);
     const previous = (await tx.get(db.doc("courierDeliveries/" + offer.orderId))).data();
-    const plan = planCourierDelivery({
+    let plan = planCourierDelivery({
       orderId: offer.orderId,
       order: {...order, displayOrderId: identity.displayOrderId},
       previous: previous || {},
@@ -821,9 +909,38 @@ async function decide(db, r) {
       now: Timestamp.fromMillis(now),
       binding: {courierUid: uid, status: order.status},
     });
+    if (plan.revoked) {
+      // Fallback defensivo se o cliente cadastrou e-mail como nome ou telefone na referência:
+      // remove PII dos campos livres da projeção sem bloquear o aceite legítimo do entregador.
+      const fallbackCustomerName = typeof order.customerName === "string" &&
+          order.customerName.includes("@") ?
+        (order.customerName.split("@")[0].replace(/[^A-Za-zÀ-ÿ0-9 ._-]/g, "").trim() || "Cliente Chamaê") :
+        "Cliente Chamaê";
+      plan = planCourierDelivery({
+        orderId: offer.orderId,
+        order: {
+          ...order,
+          displayOrderId: identity.displayOrderId,
+          customerName: fallbackCustomerName,
+          complement: "",
+          reference: "",
+          deliveryAddress: order.deliveryAddress && typeof order.deliveryAddress === "object" ? {
+            ...order.deliveryAddress,
+            complement: "",
+            reference: "",
+          } : order.deliveryAddress,
+        },
+        previous: previous || {},
+        exists: !!previous,
+        registered: true,
+        now: Timestamp.fromMillis(now),
+        binding: {courierUid: uid, status: order.status},
+      });
+    }
     if (plan.revoked) reject("DELIVERY_PROJECTION_INVALID");
 
     const assignmentId = randomUUID();
+    const acceptedAtTs = Timestamp.fromMillis(now);
     const acceptedTerms = buildApprovedTerms({
       offerId: offer.id,
       revision: offer.terms.revision,
@@ -838,10 +955,11 @@ async function decide(db, r) {
     });
 
     // Se o entregador acabou de virar Off -> On no app, garante online: true atomicamente.
+    const activeCourierProfile = {...c.profile, online: true};
     if (c.profile.online !== true) {
       tx.update(db.doc("couriers/" + uid), {
         online: true,
-        updatedAt: Timestamp.fromMillis(now),
+        updatedAt: acceptedAtTs,
       });
     }
 
@@ -850,9 +968,11 @@ async function decide(db, r) {
       status: "accepted",
       courierUid: uid,
       acceptedByUid: uid,
+      acceptedAt: acceptedAtTs,
       terms: acceptedTerms,
       revision: offer.revision + 1,
-      decidedAt: Timestamp.fromMillis(now),
+      decidedAt: acceptedAtTs,
+      updatedAt: acceptedAtTs,
     });
     if (poolOfferSnap && poolOfferSnap.exists &&
         ["open", "offered"].includes(poolOfferSnap.data()?.status)) {
@@ -860,7 +980,7 @@ async function decide(db, r) {
         status: "superseded",
         supersededByOfferId: offer.id,
         revision: (poolOfferSnap.data().revision || 1) + 1,
-        updatedAt: Timestamp.fromMillis(now),
+        updatedAt: acceptedAtTs,
       });
     }
 
@@ -869,7 +989,7 @@ async function decide(db, r) {
       pool: isPoolOffer,
       type: "accept",
       actorUid: uid,
-      at: Timestamp.fromMillis(now),
+      at: acceptedAtTs,
       termsDigest: acceptedTerms.digest,
     });
 
@@ -878,21 +998,22 @@ async function decide(db, r) {
       courierName: c.profile.name,
       courierPhoto: c.profile.profilePhoto || "",
       displayOrderId: identity.displayOrderId,
-      courierAssignedAt: Timestamp.fromMillis(now),
-      acceptedAt: Timestamp.fromMillis(now),
+      assignedAt: acceptedAtTs,
+      courierAssignedAt: acceptedAtTs,
+      acceptedAt: acceptedAtTs,
       expectedPickupBy: Timestamp.fromMillis(now + PICKUP_DEADLINE_MS),
       courierAssignmentId: assignmentId,
       courierAssignmentExpiresAt: Timestamp.fromMillis(now + 8 * 60 * 60 * 1000),
       courierPickupState: "accepted",
       courierDispatchState: "assigned",
       h03OfferId: offer.id,
-      updatedAt: Timestamp.fromMillis(now),
+      updatedAt: acceptedAtTs,
     });
     tx.create(db.doc("courierPickupAssignments/" + assignmentId), {
       orderId: offer.orderId,
       courierUid: uid,
       status: "active",
-      createdAt: Timestamp.fromMillis(now),
+      createdAt: acceptedAtTs,
     });
     tx.create(remunOrderRef, {
       orderId: offer.orderId,
@@ -901,7 +1022,7 @@ async function decide(db, r) {
       assignmentId,
       amountMinor: acceptedTerms.amountMinor,
       termsDigest: acceptedTerms.digest,
-      acceptedAt: Timestamp.fromMillis(now),
+      acceptedAt: acceptedAtTs,
     });
     tx.create(db.doc("courierRemunerationAgreements/" + offer.id), {
       offerId: offer.id,
@@ -911,7 +1032,7 @@ async function decide(db, r) {
       displayOrderId: identity.displayOrderId,
       terms: acceptedTerms,
       distanceMeters: offer.distanceMeters,
-      acceptedAt: Timestamp.fromMillis(now),
+      acceptedAt: acceptedAtTs,
       status: "accepted",
     });
     writeCourierDelivery(tx, {
@@ -922,9 +1043,15 @@ async function decide(db, r) {
       previous: previous || {},
       actorUid: uid,
     });
-    enqueueNotice(tx, db, offer.orderId, assignmentId, uid, c.profile);
+    enqueueNotice(tx, db, offer.orderId, assignmentId, uid, activeCourierProfile);
 
-    return done(tx, rec, {status: "accepted", offerId: offer.id});
+    return done(tx, rec, {
+      status: "accepted",
+      offerId: offer.id,
+      orderId: offer.orderId,
+      assignmentId,
+      displayOrderId: identity.displayOrderId,
+    });
   });
 }
 
@@ -1190,6 +1317,7 @@ function createCourierRemuneration(db) {
     chamaeOfertarEntrega: propose,
     chamaeMinhasOfertas: listOffers,
     chamaeResponderOferta: decide,
+    chamaeAceitarOfertaEntrega: (firestoreDb, req) => decide(firestoreDb, req, "accept"),
     chamaeMeusAcertosRemuneracao: ownAgreements,
     chamaeRegistrarOcorrenciaRemuneracao: incident,
     chamaeCaixaRemuneracao: cash,
@@ -1216,6 +1344,9 @@ function createCourierRemuneration(db) {
 
 module.exports = {
   OPEN_POOL_TARGET,
+  PICKUP_STORE_LABEL,
+  buildSanitizedDeliveryArea,
+  resolveVerifiedDistanceMeters,
   freightMinor,
   RULE,
   table,

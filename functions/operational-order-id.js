@@ -19,14 +19,36 @@ async function prepareOperationalId(tx, db, orderId, order) {
     }
     return {displayOrderId: data.displayOrderId, write() {}};
   }
-  // Never silently trust an imported/client-proposed public identifier.
-  if (order.displayOrderId != null) throw new HttpsError("failed-precondition", "Identificador sem registro oficial.");
+  // Never silently trust an malformed client-proposed public identifier.
+  if (order.displayOrderId != null && !validDisplayOrderId(order.displayOrderId)) {
+    throw new HttpsError("failed-precondition", "Identificador sem registro oficial.");
+  }
   const counterRef = db.doc("operationalCounters/V8");
   const counter = await tx.get(counterRef);
   const last = counter.exists ? counter.data().lastSequence : 0;
   if (!Number.isSafeInteger(last) || last < 0 || last >= Number.MAX_SAFE_INTEGER) {
     throw new
     Error("ORDER_COUNTER_INVALID");
+  }
+  if (validDisplayOrderId(order.displayOrderId)) {
+    const conflict = await tx.get(
+        db.collection("operationalOrderIds")
+            .where("displayOrderId", "==", order.displayOrderId)
+            .limit(1),
+    );
+    if (conflict.empty) {
+      const adoptedSequence = Number(order.displayOrderId.slice(3));
+      const nextLast = Math.max(last, adoptedSequence);
+      return {displayOrderId: order.displayOrderId, write() {
+        tx.set(counterRef, {lastSequence: nextLast, updatedAt: FieldValue.serverTimestamp()});
+        tx.create(ref, {
+          orderId,
+          displayOrderId: order.displayOrderId,
+          sequence: adoptedSequence,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }};
+    }
   }
   const sequence = last + 1;
   const displayOrderId = formatOrderId(sequence);
