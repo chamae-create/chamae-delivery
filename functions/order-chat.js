@@ -45,8 +45,10 @@ async function authorize(tx, db, auth, orderId) {
   ]);
   const roles = Array.isArray(auth.token.roles) ? auth.token.roles : [];
   const named = (auth.token.firebase || {}).sign_in_provider !== "anonymous";
-  const operations = named && roles.some((role) =>
-    ["operations_admin", "superadmin"].includes(role));
+  const operations = named && (
+    roles.some((role) => ["operations_admin", "superadmin", "attendant"].includes(role)) ||
+    auth.token.role === "attendant"
+  );
   if (courier.exists || (!operations &&
       roles.some((role) => ["finance", "catalog_admin"].includes(role)))) {
     fail("permission-denied", "Perfil sem acesso ao chat.");
@@ -63,7 +65,10 @@ async function authorize(tx, db, auth, orderId) {
   if (data.financialValidationStatus !== "validated") {
     fail("failed-precondition", "Pedido sem validação operacional.");
   }
-  return {order: data, senderType: operations ? "merchant" : "customer"};
+  const senderName = operations && typeof auth.token.attendantName === "string" &&
+      auth.token.attendantName.trim() ?
+    auth.token.attendantName.trim() : null;
+  return {order: data, senderType: operations ? "merchant" : "customer", senderName};
 }
 /** Transactional, idempotent text chat. No order/payment/stock mutations.
  * @param {Object} db Firestore.
@@ -72,21 +77,19 @@ async function authorize(tx, db, auth, orderId) {
  * @param {Function} now Clock for deterministic window tests.
  * @return {Promise<Object>} Result.
  */
-async function chatOperation(db, request, send, now = Date.now) {
+async function chatOperation(db, request, send) {
   const data = input(request, send);
   return db.runTransaction(async (tx) => {
     const actor = await authorize(tx, db, request.auth, data.orderId);
     const ref = db.doc("orderChats/" + data.orderId);
+    const orderMessagesRef = db.collection("orders").doc(data.orderId).collection("messages");
     const chat = await tx.get(ref);
     const self = actor.senderType === "merchant" ?
       "unreadMerchant" : "unreadCustomer";
     const peer = actor.senderType === "merchant" ?
       "unreadCustomer" : "unreadMerchant";
-    const completed = actor.order.completedAt &&
-      actor.order.completedAt.toMillis();
-    const expired = actor.order.status === "Concluído" &&
-      (!Number.isFinite(completed) || now() >= completed + 86400000);
-    const closed = expired || actor.order.status === "Cancelado";
+    const statusNorm = String(actor.order.status || "").trim();
+    const closed = ["Concluído", "Concluido", "Entregue", "Cancelado", "Cancelada"].includes(statusNorm);
     const stamp = FieldValue.serverTimestamp();
     if (!send) {
       if (chat.exists) {
@@ -98,6 +101,7 @@ async function chatOperation(db, request, send, now = Date.now) {
     const id = createHash("sha256").update(request.auth.uid + ":" +
         data.requestId).digest("hex");
     const message = ref.collection("messages").doc(id);
+    const orderMirrorMessage = orderMessagesRef.doc(id);
     const previous = await tx.get(message);
     if (previous.exists) {
       if (previous.data().text !== data.text.trim()) {
@@ -106,12 +110,23 @@ async function chatOperation(db, request, send, now = Date.now) {
       return {messageId: id, replayed: true};
     }
     if (closed) fail("failed-precondition", "Conversa encerrada.");
-    tx.create(message, {senderType: actor.senderType,
-      senderUid: request.auth.uid, text: data.text.trim(), createdAt: stamp});
+    const msgPayload = {
+      senderType: actor.senderType,
+      senderUid: request.auth.uid,
+      ...(actor.senderName ? {senderName: actor.senderName} : {}),
+      text: data.text.trim(),
+      createdAt: stamp,
+    };
+    tx.create(message, msgPayload);
+    tx.set(orderMirrorMessage, msgPayload);
     const metadata = {orderId: data.orderId,
       customerUid: actor.order.customerUid, status: "open",
-      lastMessageAt: stamp, [peer]: FieldValue.increment(1)};
-    if (!chat.exists) Object.assign(metadata, {createdAt: stamp, [self]: 0});
+      lastMessageAt: stamp,
+      lastSenderType: actor.senderType,
+      lastMessageText: data.text.trim().slice(0, 180),
+      [self]: 0,
+      [peer]: FieldValue.increment(1)};
+    if (!chat.exists) Object.assign(metadata, {createdAt: stamp});
     tx.set(ref, metadata, {merge: true});
     return {messageId: id, replayed: false};
   });

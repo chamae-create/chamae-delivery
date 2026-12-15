@@ -53,7 +53,12 @@ service cloud.firestore {
     }
 
     function isSuperadmin() { return hasRole('superadmin'); }
-    function isOperations() { return hasRole('operations_admin') || isSuperadmin(); }
+    function isAttendant() {
+      return hasRole('attendant')
+        || (namedAccount() && request.auth.token.get('role', '') == 'attendant');
+    }
+    function isOperations() { return hasRole('operations_admin') || isAttendant() || isSuperadmin(); }
+    function isOperationsAdmin() { return hasRole('operations_admin') || isSuperadmin(); }
     function isCatalogAdmin() { return hasRole('catalog_admin') || isSuperadmin(); }
     function isFinance() { return hasRole('finance') || isSuperadmin(); }
     function isCourierReviewer() { return hasRole('courier_admin') || isSuperadmin(); }
@@ -203,6 +208,10 @@ service cloud.firestore {
         && (ownsOrder(resource.data) || isOperations() || isFinance());
       // Every operational/financial mutation uses authenticated backend.
       allow update, delete: if false;
+      match /messages/{messageId} {
+        allow read: if canReadOrderChat(orderId);
+        allow write: if false;
+      }
     }
 
     // Integrate inside /databases/{database}/documents in the authoritative rules.
@@ -306,8 +315,13 @@ service cloud.firestore {
     }
 
     match /courierSettlements/{receiptId} {
-      allow read: if !isCourierAccount() && (isOperations() || isFinance());
+      allow read: if !isCourierAccount() && (isOperationsAdmin() || isFinance());
       allow create, update, delete: if false;
+    }
+
+    match /attendants/{attendantUid} {
+      allow read: if !isCourierAccount() && isOperationsAdmin();
+      allow write: if false;
     }
 
     match /couriers/{courierId} {
@@ -349,6 +363,12 @@ service cloud.firestore {
         && grant.assignmentId == order.get('courierAssignmentId', '')
         && order.get('courierUid', '') == request.auth.uid
         && !(order.get('status', '') in ['Concluído', 'Cancelado']);
+    }
+
+    match /courierOffers/{offerId} {
+      allow read: if (namedAccount() && isCourierAccount() && activeCourier())
+        || (!isCourierAccount() && (isOperations() || isFinance()));
+      allow write: if false;
     }
 
     match /courierDeliveries/{deliveryId} {

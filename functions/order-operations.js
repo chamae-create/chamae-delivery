@@ -10,6 +10,7 @@ const {requireCourierIdentity} = require("./courier-authorization");
 const {courierUid, isAssignableCourier,
   planCourierDelivery, writeCourierDelivery} =
     require("./courier-deliveries");
+const {prepareOpenOfferInTx} = require("./courier-remuneration");
 
 const reject = (message) => {
   throw new HttpsError("failed-precondition", message);
@@ -57,7 +58,7 @@ async function moveOrder(db, request, operation, resolveReservation,
   // Callable payloads cannot supply this argument or create an Admin transaction.
   const courierCompletion = operation === "complete" && internal.transaction &&
     internal.courierUid === request.auth?.uid && /^[a-f0-9]{64}$/.test(internal.fingerprint || "");
-  const actorUid = courierCompletion ? requireCourierIdentity(request) : authorize(request);
+  const actorUid = courierCompletion ? requireCourierIdentity(request) : authorize(request, ["operations_admin", "superadmin", "attendant"]);
   const reason = operation === "complete" && !courierCompletion ? requireContingency(request) : null;
   const data = payload(request, operation === "complete" ?
     ["orderId", "requestId", "contingencyReason", "confirmation",
@@ -172,6 +173,20 @@ async function moveOrder(db, request, operation, resolveReservation,
     if (operation === "complete") {
       await require("./age-delivery-policy").assertOrderRecipient(tx, db, order, {orderId: id, assignmentId: order.courierAssignmentId, courierUid: uid});
     }
+    let openOfferPlan = null;
+    let preSignedQrPayload = null;
+    if (operation === "separate") {
+      openOfferPlan = await prepareOpenOfferInTx(
+          tx, db, id, order, financial.data(), actorUid);
+      const existingQr = typeof order.pickupQrPayload === "string" ? order.pickupQrPayload : "";
+      if (!existingQr && typeof internal.signOpenPoolTicket === "function") {
+        try {
+          preSignedQrPayload = await internal.signOpenPoolTicket(id);
+        } catch (_) {
+          preSignedQrPayload = null;
+        }
+      }
+    }
     // The shared reservation resolver performs the last reads before writes.
     if (operation === "complete" &&
         order.stockReservationStatus === "reserved") {
@@ -201,6 +216,7 @@ async function moveOrder(db, request, operation, resolveReservation,
     if (order.status !== next) {
       if (operation === "separate") {
         prepareCourierDispatch(tx, db.doc(`courierDispatchRequests/${id}`), id);
+        if (openOfferPlan) openOfferPlan.write();
       }
       tx.update(ref, {status: next, updatedAt: FieldValue.serverTimestamp(),
         ...(operation === "complete" ? {
@@ -214,8 +230,35 @@ async function moveOrder(db, request, operation, resolveReservation,
               paymentConfirmedBy: courierCompletion ? "courier_delivery_completion" : "delivery_completion",
             } : {}),
           } : {}),
-        } : {separationStartedAt: FieldValue.serverTimestamp(),
-          courierDispatchState: "awaiting_integration"})});
+        } : {
+          separationStartedAt: FieldValue.serverTimestamp(),
+          separatedByUid: actorUid,
+          ...(typeof request.auth?.token?.attendantName === "string" &&
+            request.auth.token.attendantName.trim() ?
+            {separatedByName: request.auth.token.attendantName.trim()} : {}),
+          courierDispatchState: openOfferPlan && !openOfferPlan.skipped ?
+            "offer_open" : "awaiting_integration",
+          ...(preSignedQrPayload ? {
+            pickupQrPayload: preSignedQrPayload,
+            pickupTicketIssuedAt: FieldValue.serverTimestamp(),
+          } : {}),
+          ...(openOfferPlan ? openOfferPlan.orderPatch : {}),
+        })});
+    } else if (operation === "separate" &&
+        ((openOfferPlan && !openOfferPlan.skipped && order.courierDispatchState !== "offer_open") ||
+          preSignedQrPayload)) {
+      if (openOfferPlan && !openOfferPlan.skipped && order.courierDispatchState !== "offer_open") {
+        openOfferPlan.write();
+      }
+      tx.update(ref, {
+        ...(openOfferPlan && !openOfferPlan.skipped && order.courierDispatchState !== "offer_open" ?
+          openOfferPlan.orderPatch : {}),
+        ...(preSignedQrPayload ? {
+          pickupQrPayload: preSignedQrPayload,
+          pickupTicketIssuedAt: FieldValue.serverTimestamp(),
+        } : {}),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
     }
     writeCourierDelivery(tx, {plan, deliveryRef, auditRef, orderId: id,
       previous: previous.exists ? previous.data() : {}, actorUid});
@@ -341,9 +384,12 @@ async function settleCourier(db, request, checkFinancial) {
  */
 function createOrderOperations(db, helpers) {
   const options = {region: "southamerica-east1", maxInstances: 10};
+  const separateOptions = Array.isArray(helpers.secrets) && helpers.secrets.length > 0 ?
+    {...options, secrets: helpers.secrets} : options;
   return {
-    chamaeIniciarSeparacao: onCall(options, (request) => moveOrder(db, request,
-        "separate", helpers.resolveReservation, helpers.checkFinancial)),
+    chamaeIniciarSeparacao: onCall(separateOptions, (request) => moveOrder(db, request,
+        "separate", helpers.resolveReservation, helpers.checkFinancial,
+        {signOpenPoolTicket: helpers.signOpenPoolTicket})),
     chamaeConcluirEntrega: onCall(options, (request) => moveOrder(db, request,
         "complete", helpers.resolveReservation, helpers.checkFinancial,
         {checkDeliveryPayment: helpers.checkDeliveryPayment})),

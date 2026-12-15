@@ -9,11 +9,12 @@ const {authorize} = require("./order-chat");
  */
 async function registerPrint(db, request) {
   const actor = request.auth;
-  const roles = actor && actor.token.roles;
-  if (!actor || !Array.isArray(roles) ||
-      (actor.token.firebase || {}).sign_in_provider === "anonymous" ||
+  const roles = actor && Array.isArray(actor.token?.roles) ? actor.token.roles :
+    (typeof actor?.token?.role === "string" ? [actor.token.role] : []);
+  if (!actor ||
+      (actor.token?.firebase || {}).sign_in_provider === "anonymous" ||
       !roles.some((role) =>
-        ["operations_admin", "superadmin"].includes(role))) {
+        ["operations_admin", "superadmin", "attendant"].includes(role))) {
     throw new HttpsError("permission-denied", "Perfil sem acesso.");
   }
   const data = request.data || {};
@@ -44,7 +45,10 @@ async function registerPrint(db, request) {
       return {count: prior.count, replayed: true};
     }
     const count = (summary.exists ? summary.data().count : 0) + 1;
+    const attendantName = typeof actor.token?.attendantName === "string" &&
+      actor.token.attendantName.trim() ? actor.token.attendantName.trim() : null;
     tx.create(log, {orderId: data.orderId, actorUid: actor.uid, count,
+      ...(attendantName ? {attendantName} : {}),
       part: data.part, paperMm: data.paperMm,
       requestedAt: FieldValue.serverTimestamp()});
     tx.set(stats, {count});

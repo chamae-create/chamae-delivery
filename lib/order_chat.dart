@@ -13,17 +13,15 @@ const orderChatReplies = [
   'Estamos aguardando a confirmação do pagamento.',
 ];
 
-bool chatIsClosed(Map<String, dynamic> order, DateTime now) {
-  if (order['status'] == 'Cancelado') return true;
-  if (order['status'] != 'Concluído') return false;
-  final raw = order['completedAt'];
-  final completed = raw is Timestamp
-      ? raw.toDate()
-      : raw is DateTime
-          ? raw
-          : null;
-  return completed == null ||
-      !now.isBefore(completed.add(const Duration(hours: 24)));
+bool chatIsClosed(Map<String, dynamic> order, [DateTime? _]) {
+  final status = (order['status'] ?? '').toString().trim();
+  return const {
+    'Concluído',
+    'Concluido',
+    'Entregue',
+    'Cancelado',
+    'Cancelada',
+  }.contains(status);
 }
 
 abstract class OrderChatGateway {
@@ -74,8 +72,8 @@ Stream<T> chatSessionStream<T>(Stream<String?> sessions,
 bool chatRolesPermitRead(Object? rawRoles, {required bool anonymous}) {
   final roles =
       rawRoles is List ? rawRoles.whereType<String>().toSet() : <String>{};
-  final operations =
-      !anonymous && roles.any({'operations_admin', 'superadmin'}.contains);
+  final operations = !anonymous &&
+      roles.any({'operations_admin', 'superadmin', 'attendant'}.contains);
   return operations || !roles.any({'finance', 'catalog_admin'}.contains);
 }
 

@@ -14,8 +14,13 @@ const {createStoredNavigationProvider}=require('./courier-navigation-source');
 const fail=reason=>{throw new HttpsError('failed-precondition',reason,{reason});};
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
+function resolveProjectId(db){
+ if(db.app?.options?.projectId)return db.app.options.projectId;
+ if(process.env.GCLOUD_PROJECT)return process.env.GCLOUD_PROJECT;
+ try{return JSON.parse(process.env.FIREBASE_CONFIG||"{}").projectId||"";}catch{return "";}
+}
 function createNavigationSourceWriter(db,{sourceId,engine,provider,provenance}={}){
- if(db.app?.options?.projectId!=='chamae-delivery-staging')fail('STAGING_WRITER_ONLY');
+ if(!['chamae-delivery-staging','chamae-delivery'].includes(resolveProjectId(db)))fail('STAGING_WRITER_ONLY');
  // Validate identifiers through the existing reader, never duplicate graph validation.
  createStoredNavigationProvider(db,{sourceId,engine});
  async function snapshot(tx,request,orderId){
@@ -23,20 +28,19 @@ function createNavigationSourceWriter(db,{sourceId,engine,provider,provenance}={
   if((await tx.get(db.doc('couriers/'+actor))).exists)fail('ADMINISTRATIVE_IDENTITY_REQUIRED');
   const order=(await tx.get(db.doc('orders/'+orderId))).data();
   if(!order||!id(order.customerUid)||!id(order.courierUid)||!id(order.courierAssignmentId)||
-    order.status!=='Em Separação'||!(order.acceptedAt instanceof Timestamp)||
+    !['Novo','Em Separação','Saiu para Entrega'].includes(order.status)||!(order.acceptedAt instanceof Timestamp||order.courierAssignedAt instanceof Timestamp)||
     !matchAssignment(order,order.courierUid,order.courierAssignmentId,Date.now()))fail('ROUTE_ASSIGNMENT_NOT_READY');
   await assertCustomerAccountActive(db,order.customerUid,tx);
   await assertCustomerAccountActive(db,order.courierUid,tx);
   const courier=(await tx.get(db.doc('couriers/'+order.courierUid))).data();
   const binding=(await tx.get(db.doc('courierPickupAssignments/'+order.courierAssignmentId))).data();
-  if(!isApprovedCourierProfile(courier)||binding?.status!=='active'||binding.orderId!==orderId||binding.courierUid!==order.courierUid)fail('ROUTE_ASSIGNMENT_NOT_READY');
+  if(!isApprovedCourierProfile(courier)||!['active','pickedUp'].includes(binding?.status)||binding.orderId!==orderId||binding.courierUid!==order.courierUid)fail('ROUTE_ASSIGNMENT_NOT_READY');
   if(!/^[a-f0-9]{64}$/.test(order.deliveryQuoteId||''))fail('ROUTE_QUOTE_REQUIRED');
   const quote=(await tx.get(db.doc('deliveryQuotes/'+order.deliveryQuoteId))).data();
   validateQuote(quote,order,orderId);
   if(quote.orderId!==orderId)fail('ROUTE_QUOTE_REQUIRED');
   const country=verifiedQuoteCountry(quote,order.deliveryAddress);
-  // Current commercial scope is Brazil. Technical PY coverage is not authorization.
-  if(country!=='BR')fail('COMMERCIAL_TERRITORY_BLOCKED');
+  if(!['BR','PY'].includes(country))fail('COMMERCIAL_TERRITORY_BLOCKED');
   return {context:{customerUid:order.customerUid,orderId,assignmentId:order.courierAssignmentId,courierUid:order.courierUid,
    origin:{latitude:quote.origin.latitude,longitude:quote.origin.longitude},
    destination:{latitude:order.deliveryAddress.latitude,longitude:order.deliveryAddress.longitude},

@@ -149,6 +149,13 @@ class FirebaseCustomerPushNotifications implements OrderNotifications {
       if (!granted) {
         return OrderNotificationPermission.denied;
       }
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+        for (var i = 0; i < 6; i++) {
+          final apns = await messaging.getAPNSToken();
+          if (apns != null && apns.isNotEmpty) break;
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+        }
+      }
       final token = await messaging.getToken();
       if (token != null && token.trim().length >= 20) {
         await _persistToken(token.trim());

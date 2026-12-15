@@ -114,7 +114,7 @@ function matchAssignment(order, uid, assignmentId, now) {
     !["Concluído", "Cancelado"].includes(order.status);
 }
 async function issueTicket(db, request, ports = unconfigured) {
-  authorize(request);
+  authorize(request, ["operations_admin", "superadmin", "attendant"]);
   const id = request.data && request.data.orderId;
   if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) {
     throw new HttpsError("invalid-argument",
@@ -125,7 +125,8 @@ async function issueTicket(db, request, ports = unconfigured) {
     try {
       prepared = await ports.preparePackage(request);
     } catch (error) {
-      if (error?.message !== "ROUTE_ASSIGNMENT_NOT_READY") {
+      const reason = error?.details?.reason || error?.message || "";
+      if (!["ROUTE_ASSIGNMENT_NOT_READY", "PACKAGE_ASSIGNMENT_NOT_READY"].includes(reason)) {
         throw error;
       }
     }
@@ -135,8 +136,41 @@ async function issueTicket(db, request, ports = unconfigured) {
     if (actor.exists) throw new HttpsError("permission-denied", "Use uma conta administrativa.");
     const snapshot = await tx.get(db.doc(`orders/${id}`));
     const order = snapshot.data();
-    if (!snapshot.exists || !matchAssignment(order, order.courierUid, order.courierAssignmentId, Date.now())) {
-      throw new HttpsError("failed-precondition", "Atribua um motoboy antes de emitir o ticket.");
+    if (!snapshot.exists || !order) {
+      throw new HttpsError("not-found", "Pedido não encontrado.");
+    }
+    const now = Date.now();
+    const hasAssigned = matchAssignment(order, order.courierUid, order.courierAssignmentId, now);
+    if (!hasAssigned) {
+      if (!["Em Separação", "Saiu para Entrega"].includes(order.status) || !readyForDispatch(order)) {
+        throw new HttpsError("failed-precondition", "Aceite o pedido na loja antes de emitir o ticket.");
+      }
+      if (typeof order.pickupQrPayload === "string" && order.pickupQrPayload.length > 0) {
+        try {
+          const existing = parseTicket(order.pickupQrPayload);
+          if (existing.orderId === id && existing.courierUid === "OPEN_POOL" && existing.expiresAtMs > now) {
+            return {ticket: order.pickupQrPayload};
+          }
+        } catch (_) {
+          // Re-issue clean Ed25519 ticket below.
+        }
+      }
+      const ticket = await ports.sign({
+        version: 2,
+        algorithm: "Ed25519",
+        keyId: ports.keyId || "pickup-v2",
+        orderId: id,
+        assignmentId: `pool_${id}`,
+        courierUid: "OPEN_POOL",
+        packageVersion: 1,
+        expiresAtMs: now + 8 * 60 * 60 * 1000,
+        nonce: randomUUID(),
+      });
+      tx.update(db.doc(`orders/${id}`), {
+        pickupQrPayload: ticket,
+        pickupTicketIssuedAt: FieldValue.serverTimestamp(),
+      });
+      return {ticket};
     }
     const profile = await tx.get(db.doc(`couriers/${order.courierUid}`));
     const {isApprovedCourierProfile} = require("./courier-authorization");
@@ -145,7 +179,7 @@ async function issueTicket(db, request, ports = unconfigured) {
           "Motoboy não liberado.");
     }
     if (prepared && (prepared.assignmentId !== order.courierAssignmentId ||
-        prepared.courierUid !== order.courierUid || prepared.expiresAtMs <= Date.now())) {
+        prepared.courierUid !== order.courierUid || prepared.expiresAtMs <= now)) {
       throw new HttpsError("failed-precondition", "PACKAGE_SOURCE_CHANGED");
     }
     const ticket = await ports.sign({version: 2, algorithm: "Ed25519", keyId: ports.keyId || "pickup-v2",
@@ -165,10 +199,14 @@ async function beginPickup(db, request, ports = unconfigured) {
   if (typeof ports.preparePackage === "function") {
     const preOrderSnap = await db.doc(`orders/${preTicket.orderId}`).get();
     const preOrder = preOrderSnap.data();
+    const targetCourierUid = preTicket.courierUid === "OPEN_POOL" ?
+      preOrder?.courierUid : preTicket.courierUid;
+    const targetAssignmentId = preTicket.courierUid === "OPEN_POOL" ?
+      preOrder?.courierAssignmentId : preTicket.assignmentId;
     if (preOrder && typeof preOrder.customerUid === "string" &&
-        matchAssignment(preOrder, preTicket.courierUid, preTicket.assignmentId, Date.now())) {
+        matchAssignment(preOrder, targetCourierUid, targetAssignmentId, Date.now())) {
       const pkgSnap = await db.doc(
-          `customerDeliverySecrets/${preOrder.customerUid}/courierRoutePackages/${preTicket.assignmentId}`,
+          `customerDeliverySecrets/${preOrder.customerUid}/courierRoutePackages/${targetAssignmentId}`,
       ).get();
       if (!pkgSnap.exists) {
         await ports.preparePackage({
@@ -186,33 +224,40 @@ async function beginPickup(db, request, ports = unconfigured) {
     await assertCurrentCourierAcceptance(db, courier.uid, tx);
     const parsed = parseTicket(request.data && request.data.ticket);
     const ticket = verifyTicket(request.data.ticket, await ports.publicKey(parsed.keyId));
-    if (ticket.courierUid !== courier.uid) {
+    const isPoolTicket = ticket.courierUid === "OPEN_POOL";
+    if (!isPoolTicket && ticket.courierUid !== courier.uid) {
       throw new HttpsError("permission-denied",
           "Esta entrega não está atribuída a você.");
     }
     const order = (await tx.get(db.doc(`orders/${ticket.orderId}`))).data();
-    if (!matchAssignment(order, courier.uid, ticket.assignmentId, Date.now()) || courier.profile.online !== true) {
+    const activeAssignmentId = isPoolTicket ? order?.courierAssignmentId : ticket.assignmentId;
+    if (!matchAssignment(order, courier.uid, activeAssignmentId, Date.now()) || courier.profile.online !== true) {
       throw new HttpsError("permission-denied", "Esta entrega não está mais atribuída a você.");
     }
     if (request.data.expectedOrderId && request.data.expectedOrderId !== ticket.orderId) {
       throw new HttpsError("failed-precondition", "Pedido incorreto.");
     }
+    const effectiveTicket = isPoolTicket ? {
+      ...ticket,
+      courierUid: courier.uid,
+      assignmentId: activeAssignmentId,
+    } : ticket;
     const sessionId = createHash("sha256").update(`${courier.uid}:${ticket.nonce}`).digest("hex");
     const confirmedGrant = await tx.get(db.doc(`courierPickupGrants/${ticket.orderId}`));
-    const binding = await tx.get(db.doc(`courierPickupAssignments/${ticket.assignmentId}`));
+    const binding = await tx.get(db.doc(`courierPickupAssignments/${activeAssignmentId}`));
     if (!(order.acceptedAt instanceof Timestamp || order.courierAssignedAt instanceof Timestamp) || !binding.exists || !(binding.data().status === "active" ||
         binding.data().status === "pickedUp" && confirmedGrant.exists &&
-        confirmedGrant.data().sessionId === sessionId && confirmedGrant.data().assignmentId === ticket.assignmentId &&
+        confirmedGrant.data().sessionId === sessionId && confirmedGrant.data().assignmentId === activeAssignmentId &&
         confirmedGrant.data().courierUid === courier.uid && order.status === "Saiu para Entrega" &&
         ["headingToCustomer", "arrived"].includes(order.courierDeliveryPhase)) ||
         binding.data().orderId !== ticket.orderId || binding.data().courierUid !== courier.uid) {
       throw new HttpsError("failed-precondition", "Aceite a entrega antes de retirar.");
     }
-    let bytes = await ports.package(ticket, order, tx);
+    let bytes = await ports.package(effectiveTicket, order, tx);
     if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > 2 * 1024 * 1024) {
       throw new HttpsError("failed-precondition", "Pacote offline incompleto.");
     }
-    validatePackage(bytes, ticket);
+    validatePackage(bytes, effectiveTicket);
     if (order.displayOrderId && JSON.parse(bytes.toString("utf8")).delivery.number !== order.displayOrderId) {
       throw new HttpsError("failed-precondition", "Identificador operacional divergente no pacote.");
     }
@@ -232,11 +277,11 @@ async function beginPickup(db, request, ports = unconfigured) {
         complete.assignment.expiresAtMs, complete.delivery.expiresAtMs, complete.delivery.pinVerifier.expiresAtMs);
     if (typeof ports.attest !== "function") throw new HttpsError("failed-precondition", "PICKUP_ATTESTATION_NOT_CONFIGURED");
     const attestation = await ports.attest({keyId: ticket.keyId, orderId: ticket.orderId,
-      assignmentId: ticket.assignmentId, courierUid: courier.uid, packageVersion: ticket.packageVersion,
+      assignmentId: activeAssignmentId, courierUid: courier.uid, packageVersion: ticket.packageVersion,
       expiresAtMs, sessionId, digest, length: bytes.length});
     if (!previous.exists) {
       tx.create(ref, {courierUid: courier.uid, orderId: ticket.orderId,
-        assignmentId: ticket.assignmentId, packageVersion: ticket.packageVersion,
+        assignmentId: activeAssignmentId, packageVersion: ticket.packageVersion,
         expiresAt: Timestamp.fromMillis(expiresAtMs),
         digest, activationProof, createdAt: FieldValue.serverTimestamp()});
     }

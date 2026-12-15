@@ -9,6 +9,7 @@ import '../data/customer_bootstrap.dart';
 import '../data/customer_onboarding.dart';
 import '../data/customer_workspace.dart';
 import '../data/customer_local_privacy.dart';
+import '../data/order_notifications.dart';
 import '../widgets/customer_visual.dart';
 import 'customer_login_screen.dart';
 import 'customer_onboarding_screen.dart';
@@ -81,6 +82,13 @@ class _CustomerSessionGateState extends State<CustomerSessionGate>
     if (state == AppLifecycleState.resumed &&
         _auth.current?.anonymous == false) {
       _recheck();
+      OrderNotifications? push;
+      try {
+        push = FirebaseCustomerPushNotifications.instance;
+      } catch (_) {}
+      if (push != null) {
+        FirebaseCustomerPushNotifications.ensureRegisteredSilently();
+      }
     }
   }
 

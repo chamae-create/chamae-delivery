@@ -1,5 +1,5 @@
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
-const {onDocumentUpdated} = require("firebase-functions/v2/firestore");
+const {onDocumentUpdated, onDocumentCreated} = require("firebase-functions/v2/firestore");
 const {FieldValue} = require("firebase-admin/firestore");
 const {getMessaging} = require("firebase-admin/messaging");
 
@@ -245,12 +245,78 @@ async function notifyOrderStatusChange(db, event, messaging = null) {
   };
 }
 
+/** Push to customer when the store writes a chat message. */
+async function notifyChatMessage(db, event, messaging = null) {
+  const snap = event && event.data;
+  const msg = snap && snap.data ? snap.data() : null;
+  if (!msg || msg.senderType !== "merchant") return {sent: 0, reason: "not_merchant"};
+  const orderId = event.params.orderId;
+  const order = (await db.doc(`orders/${orderId}`).get()).data() || {};
+  const uid = typeof order.customerUid === "string" ? order.customerUid : "";
+  if (!uid) return {sent: 0, reason: "missing_customer_uid"};
+  const [u, p] = await Promise.all([
+    db.collection("users").doc(uid).get(),
+    db.collection("customerProfiles").doc(uid).get(),
+  ]);
+  const tokens = collectCustomerTokens([u.exists ? u.data() : null, p.exists ? p.data() : null]);
+  if (!tokens.length) return {sent: 0, reason: "no_tokens"};
+  const res = await (messaging || getMessaging()).sendEachForMulticast({
+    tokens,
+    notification: {title: "Nova mensagem da loja", body: String(msg.text || "").slice(0, 120)},
+    data: {type: "order_chat", orderId: String(orderId)},
+    android: {priority: "high", notification: {channelId: "chamae_orders_high", sound: "default"}},
+    apns: {headers: {"apns-priority": "10"}, payload: {aps: {sound: "default"}}},
+  });
+  return {sent: res.successCount || 0, failed: res.failureCount || 0};
+}
+
+/** Push to ON couriers when the store accepts an order (Novo -> Em Separação). */
+async function notifyCouriersOrderAccepted(db, event, messaging = null) {
+  const change = event && event.data;
+  if (!change || !change.after || !change.after.exists) return {sent: 0};
+  const before = change.before && change.before.exists ? change.before.data() : {};
+  const after = change.after.data() || {};
+  if (normalizeStatusKey(before.status) === "em separacao" ||
+      normalizeStatusKey(after.status) !== "em separacao" || after.courierUid) {
+    return {sent: 0, reason: "not_acceptance"};
+  }
+  const snap = await db.collection("couriers").where("online", "==", true).limit(200).get();
+  const tokens = new Set();
+  for (const d of snap.docs) {
+    const c = d.data() || {};
+    if (c.approvalStatus !== "approved" || c.administrativeState !== "active" ||
+        c.enabled === false) continue;
+    for (const t of collectCustomerTokens([c])) tokens.add(t);
+  }
+  if (!tokens.size) return {sent: 0, reason: "no_tokens"};
+  const res = await (messaging || getMessaging()).sendEachForMulticast({
+    tokens: Array.from(tokens),
+    notification: {title: "Nova entrega disponível", body: "Uma corrida da Pit Stop V8 aguarda seu aceite."},
+    data: {
+      kind: "open_offer",
+      version: "2",
+      orderId: String(event.params.orderId),
+      assignmentId: `pool_${event.params.orderId}`,
+    },
+    android: {priority: "high", notification: {channelId: "chamae_assignments_v2", sound: "default"}},
+    apns: {headers: {"apns-priority": "10"}, payload: {aps: {sound: "default", contentAvailable: true}}},
+  });
+  return {sent: res.successCount || 0, failed: res.failureCount || 0};
+}
+
 /** Creates Firebase v2 push notification triggers and callables.
  * @param {Object} db Firestore Admin SDK.
  * @return {Object} Exported handlers.
  */
 function createCustomerPushFunctions(db) {
   return {
+    chamaeNotificarMensagemLoja: onDocumentCreated(
+        {document: "orderChats/{orderId}/messages/{messageId}",
+          region: "southamerica-east1", maxInstances: 10},
+        (event) => notifyChatMessage(db, event)),
+    chamaeNotificarEntregadoresAceite: onDocumentUpdated(
+        {document: "orders/{orderId}", region: "southamerica-east1", maxInstances: 5},
+        (event) => notifyCouriersOrderAccepted(db, event)),
     chamaeRegistrarTokenPushCliente: onCall(
         {region: "southamerica-east1", maxInstances: 10},
         (request) => registerCustomerPushToken(db, request)),
@@ -271,5 +337,7 @@ module.exports = {
   collectCustomerTokens,
   registerCustomerPushToken,
   notifyOrderStatusChange,
+  notifyChatMessage,
+  notifyCouriersOrderAccepted,
   createCustomerPushFunctions,
 };

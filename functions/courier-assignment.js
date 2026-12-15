@@ -24,9 +24,9 @@ function authorize(request, acceptedRoles = [
        token.firebase.sign_in_provider === "anonymous")) {
     throw new HttpsError("unauthenticated", "Entre para continuar.");
   }
-  const roles = token.roles;
-  if (!Array.isArray(roles) || !roles.some((role) =>
-    acceptedRoles.includes(role))) {
+  const roles = Array.isArray(token.roles) ? token.roles :
+    (typeof token.role === "string" ? [token.role] : []);
+  if (!roles.some((role) => acceptedRoles.includes(role))) {
     throw new HttpsError("permission-denied", "Ação não autorizada.");
   }
   return auth.uid;
@@ -205,9 +205,11 @@ async function changeCourier(db, request, operation = "assign") {
     const patch = source.displayOrderId ? {} : {displayOrderId:
     identityPlan.displayOrderId};
     const name = courier ? courier.name.trim() : "";
-    if (source.courierUid !== uid || source.courierName !== name) {
+    const photo = courier && typeof courier.profilePhoto === "string" ? courier.profilePhoto : "";
+    if (source.courierUid !== uid || source.courierName !== name || (source.courierPhoto || "") !== photo) {
       patch.courierUid = uid;
       patch.courierName = name;
+      patch.courierPhoto = photo;
     }
     if (operation === "assign") {
       if (uid && (uid !== oldUid ||
@@ -332,7 +334,162 @@ function createCourierAssignmentFunctions(db) {
   };
 }
 
+/**
+ * Atribuição automática FIFO para pedidos recém-validados sem motoboy.
+ * @param {Object} db Firestore Admin SDK.
+ * @param {string} orderId ID do pedido.
+ * @return {Promise<Object>} Resultado da atribuição automática.
+ */
+async function autoAssignNextCourier(db, orderId, pickupPorts = null) {
+  if (!orderId || typeof orderId !== "string") return {assigned: false};
+  const onlineSnap = await db.collection("couriers")
+      .where("administrativeState", "==", "active")
+      .where("approvalStatus", "==", "approved")
+      .where("online", "==", true)
+      .limit(50)
+      .get();
+  const candidates = onlineSnap.docs
+      .filter((doc) => courierUid(doc.id) && isAssignableCourier(doc.data()))
+      .sort((a, b) => {
+        const da = a.data();
+        const dbData = b.data();
+        const ta = da.lastDeliveryCompletedAt?.toMillis?.() ??
+            da.onlineSince?.toMillis?.() ??
+            da.updatedAt?.toMillis?.() ?? 0;
+        const tb = dbData.lastDeliveryCompletedAt?.toMillis?.() ??
+            dbData.onlineSince?.toMillis?.() ??
+            dbData.updatedAt?.toMillis?.() ?? 0;
+        return ta - tb;
+      });
+  if (!candidates.length) return {assigned: false, reason: "NO_ONLINE_COURIER"};
+  let chosen = null;
+  for (const cand of candidates) {
+    const busy = await db.collection("courierPickupAssignments")
+        .where("courierUid", "==", cand.id)
+        .where("status", "in", ["active", "pickedUp"])
+        .limit(1)
+        .get();
+    if (busy.empty) {
+      chosen = cand;
+      break;
+    }
+  }
+  if (!chosen) return {assigned: false, reason: "ALL_COURIERS_BUSY"};
+  const uid = chosen.id;
+  const result = await db.runTransaction(async (transaction) => {
+    const orderRef = db.collection("orders").doc(orderId);
+    const deliveryRef = db.collection("courierDeliveries").doc(orderId);
+    const orderDoc = await transaction.get(orderRef);
+    if (!orderDoc.exists) return {assigned: false, reason: "ORDER_MISSING"};
+    const source = orderDoc.data();
+    if (source.courierUid || source.financialValidationStatus !== "validated" ||
+        !["Novo", "Em Separação"].includes(source.status)) {
+      return {assigned: false, reason: "ORDER_NOT_ELIGIBLE"};
+    }
+    const financial = await transaction.get(
+        db.collection("orderFinancials").doc(orderId));
+    const fields = ["itemsTotal", "deliveryFee", "customerFee",
+      "merchantFee", "merchantNet", "platformFee", "totalBRL"];
+    const official = financial.exists ? financial.data() : {};
+    if (!financial.exists || fields.some((field) =>
+      typeof official[field] !== "number" ||
+      !Number.isFinite(official[field]) ||
+      official[field] < 0 || source[field] !== official[field])) {
+      return {assigned: false, reason: "FINANCIAL_NOT_READY"};
+    }
+    const profileDoc = await transaction.get(db.collection("couriers").doc(uid));
+    if (!profileDoc.exists || !isAssignableCourier(profileDoc.data()) ||
+        profileDoc.data().online !== true) {
+      return {assigned: false, reason: "COURIER_UNAVAILABLE"};
+    }
+    const courier = profileDoc.data();
+    const deliverySnap = await transaction.get(deliveryRef);
+    const previous = deliverySnap.exists ? deliverySnap.data() : {};
+    const identityPlan = await prepareOperationalId(
+        transaction, db, orderId, source);
+    const now = Timestamp.now();
+    const plan = planCourierDelivery({
+      orderId,
+      order: {...source, displayOrderId: identityPlan.displayOrderId},
+      previous,
+      exists: deliverySnap.exists,
+      registered: true,
+      now,
+      binding: {courierUid: uid, status: source.status},
+    });
+    if (plan.revoked) return {assigned: false, reason: "DELIVERY_PLAN_REVOKED"};
+    const assignmentId = randomUUID();
+    const expiresAtMs = now.toMillis() + 8 * 60 * 60 * 1000;
+    let pickupQrPayload = null;
+    if (pickupPorts && typeof pickupPorts.sign === "function") {
+      try {
+        pickupQrPayload = await pickupPorts.sign({
+          version: 2,
+          algorithm: "Ed25519",
+          keyId: pickupPorts.keyId || "pickup-v2",
+          orderId,
+          assignmentId,
+          courierUid: uid,
+          packageVersion: 1,
+          expiresAtMs,
+          nonce: randomUUID(),
+        });
+      } catch (error) {
+        console.warn("Auto-assign pickup ticket sign skipped:", error?.message || error);
+      }
+    }
+    const name = courier.name.trim();
+    const photo = typeof courier.profilePhoto === "string"
+        ? courier.profilePhoto : "";
+    const patch = {
+      ...(source.displayOrderId ? {} :
+        {displayOrderId: identityPlan.displayOrderId}),
+      courierUid: uid,
+      courierName: name,
+      courierPhoto: photo,
+      courierAssignedAt: FieldValue.serverTimestamp(),
+      ...(source.acceptedAt instanceof Timestamp ? {} :
+        {acceptedAt: FieldValue.serverTimestamp()}),
+      courierAssignmentId: assignmentId,
+      courierAssignmentExpiresAt: Timestamp.fromMillis(expiresAtMs),
+      courierPickupState: "assigned",
+      ...(pickupQrPayload ? {
+        pickupQrPayload,
+        pickupTicketIssuedAt: FieldValue.serverTimestamp(),
+      } : {}),
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+    transaction.create(
+        db.collection("courierPickupAssignments").doc(assignmentId),
+        {orderId, courierUid: uid, status: "active", createdAt: now},
+    );
+    identityPlan.write();
+    transaction.update(orderRef, patch);
+    writeCourierDelivery(transaction, {
+      plan, deliveryRef,
+      auditRef: db.collection("courierDeliveryAudit").doc(),
+      orderId, previous, actorUid: "fifo-auto-queue",
+    });
+    enqueueNotice(transaction, db, orderId, assignmentId, uid, courier);
+    return {assigned: true, orderId, courierUid: uid, assignmentId};
+  });
+  if (result?.assigned && pickupPorts && typeof pickupPorts.preparePackage === "function") {
+    try {
+      await pickupPorts.preparePackage({
+        auth: {
+          uid: "fifo-auto-queue",
+          token: {roles: ["operations_admin"], firebase: {sign_in_provider: "custom"}},
+        },
+        data: {orderId},
+      });
+    } catch (error) {
+      console.warn("Auto-assign preparePackage skipped:", error?.message || error);
+    }
+  }
+  return result;
+}
+
 module.exports = {
   authorize, changeCourier, listCouriers, readyForDispatch,
-  createCourierAssignmentFunctions,
+  createCourierAssignmentFunctions, autoAssignNextCourier,
 };

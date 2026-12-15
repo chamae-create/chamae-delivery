@@ -40,12 +40,13 @@ void main() {
     }
     expect(chatRolesPermitRead([], anonymous: true), true);
   });
-  test('24 hour closure boundary and cancellation', () {
+  test('read-only closure on Concluído and Cancelado while active orders remain open', () {
     final now = DateTime(2026, 10, 16, 12);
     expect(chatIsClosed({'status': 'Novo'}, now), false);
+    expect(chatIsClosed({'status': 'Em Separação'}, now), false);
+    expect(chatIsClosed({'status': 'Saiu para Entrega'}, now), false);
     expect(chatIsClosed({'status': 'Cancelado'}, now), true);
-    expect(chatIsClosed({'status': 'Concluído', 'completedAt': now.subtract(const Duration(hours: 24))}, now), true);
-    expect(chatIsClosed({'status': 'Concluído', 'completedAt': now.subtract(const Duration(hours: 23))}, now), false);
+    expect(chatIsClosed({'status': 'Concluído', 'completedAt': now.subtract(const Duration(hours: 1))}, now), true);
   });
   testWidgets('customer sends only text for the specified order', (tester) async {
     final gateway = ChatFake();

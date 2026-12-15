@@ -3942,14 +3942,22 @@ exports.chamaeDespacharPedido =
 exports.chamaeListarMotoboysAtribuiveis =
     courierAssignmentFunctions.chamaeListarMotoboysAtribuiveis;
 
+const pickupRuntime = require("./courier-pickup-runtime").createPickupRuntime(db, {
+  checkFinancial: conferirItensFinanceiros,
+  checkDeliveryPayment: validarPagamentoEntrega,
+});
+
 Object.assign(exports, require("./order-operations")
     .createOrderOperations(db, {
       resolveReservation: resolverReservaNaTransacao,
       checkFinancial: conferirItensFinanceiros,
       checkDeliveryPayment: validarPagamentoEntrega,
+      signOpenPoolTicket: pickupRuntime.signOpenPoolTicket,
+      secrets: pickupRuntime.secrets,
     }));
 
 Object.assign(exports, require("./order-chat").createOrderChat(db));
+Object.assign(exports, require("./attendant-accounts").createAttendantAccounts(db));
 
 Object.assign(exports, require("./order-printing").createOrderPrinting(db));
 
@@ -3975,9 +3983,7 @@ Object.assign(exports,
     require("./courier-approval").createCourierApprovalFunctions(db));
 
 Object.assign(exports,
-    require("./courier-pickup").createCourierPickupFunctions(db, require("./courier-pickup-runtime").createPickupRuntime(db, {
-      checkFinancial: conferirItensFinanceiros, checkDeliveryPayment: validarPagamentoEntrega,
-    })));
+    require("./courier-pickup").createCourierPickupFunctions(db, pickupRuntime));
 
 // Local v0.2 contracts; transports/signing remain explicitly unconfigured.
 exports.chamaeIdentificarPedido =
@@ -4027,5 +4033,27 @@ exports.chamaeSincronizarPedidoAtivo = onDocumentWritten(
       const uid = after?.customerUid || before?.customerUid;
       if (!uid) return;
       await syncCustomerActiveOrder(db, uid);
+    },
+);
+
+exports.chamaeFilaAutomaticaMotoboy = onDocumentWritten(
+    {
+      document: "orders/{orderId}",
+      region: "southamerica-east1",
+      maxInstances: 5,
+      secrets: pickupRuntime.secrets,
+    },
+    async (event) => {
+      const after = event.data?.after?.data() || null;
+      if (!after || after.courierUid || after.h03OfferId ||
+          after.financialValidationStatus !== "validated" ||
+          after.status !== "Em Separação" ||
+          (after.courierDispatchState === "offer_open" && after.pickupQrPayload)) {
+        return;
+      }
+      await require("./courier-remuneration")
+          .ensureOpenOfferForOrder(db, event.params.orderId, "auto_dispatch_trigger", {
+            signOpenPoolTicket: pickupRuntime.signOpenPoolTicket,
+          });
     },
 );
