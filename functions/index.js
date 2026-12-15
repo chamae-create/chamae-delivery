@@ -2876,6 +2876,168 @@ exports.chamaeCriarPixAutomatico = onDocumentCreated(
 // FUNÇÃO 7 — RESERVAR ESTOQUE PARA PAGAMENTO NA ENTREGA
 // ======================================================
 
+const {createReservationRetry} = require("./order-reservation-retry");
+
+/** Runs the checkout reservation or an authorized manual retry in one transaction.
+ * @param {Object} transaction Firestore transaction.
+ * @param {Object} orderRef Order reference.
+ * @param {string} orderId Order ID.
+ * @param {string} metodo Payment method.
+ * @param {?string} actorUid Retrying operator, if any.
+ * @return {Promise<Object|undefined>} Reservation outcome.
+ */
+async function reservarPagamentoEntrega(transaction, orderRef, orderId, metodo, actorUid = null) {
+  const atual = await transaction.get(orderRef);
+
+  if (!atual.exists) {
+    return;
+  }
+
+  const pedido = atual.data() || {};
+  if (isCancelled(pedido)) return;
+
+  const jaReservado =
+    pedido.stockReservationStatus === "reserved" ||
+    pedido.stockReservationStatus === "finalized" ||
+    pedido.stockReservationStatus === "released";
+
+  const itens =
+      agruparItensEstoque(pedido.itemsList);
+
+  if (!itens || itens.length === 0) {
+    if (jaReservado) return;
+    transaction.update(orderRef, {
+      stockReservationStatus: "requires_review",
+      stockReservationError: itens ?
+        "PEDIDO_SEM_ITENS" : "ITEM_PEDIDO_INVALIDO",
+      status: "Revisão de estoque",
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return {failure: itens ? "PEDIDO_SEM_ITENS" : "ITEM_PEDIDO_INVALIDO"};
+  }
+
+  const financeiro = await prepararFinanceiroPedido(
+      transaction, orderRef, pedido,
+  );
+  validarPagamentoEntrega(pedido, financeiro.dados);
+
+  if (jaReservado) {
+    if (financeiro.novo) {
+      transaction.set(financeiro.ref, financeiro.dados);
+      if (financeiro.quoteRef) {
+        transaction.update(financeiro.quoteRef,
+            {orderId: financeiro.ref.id});
+      }
+    }
+    if (pedido.financialValidationStatus !== "validated") {
+      transaction.update(orderRef, {
+        ...camposFinanceirosPedido(pedido, financeiro.dados),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+    return;
+  }
+
+  const itensValidados = [];
+  let erro = null;
+
+  for (const item of itens) {
+    const productId = item.id;
+    const quantity = item.quantity;
+
+    const productRef =
+        db.collection("products").doc(productId);
+    const productSnapshot =
+        await transaction.get(productRef);
+
+    if (!productSnapshot.exists) {
+      erro = "PRODUTO_NAO_ENCONTRADO";
+      break;
+    }
+
+    const product = productSnapshot.data() || {};
+    const stockAtual = Number(product.stock);
+    const reservadoAtual = Number(
+        product.reservedStock || 0,
+    );
+    const disponivelAtual =
+        stockAtual - reservadoAtual;
+
+    if (
+      !Number.isFinite(stockAtual) ||
+      !Number.isFinite(reservadoAtual) ||
+      reservadoAtual < 0 ||
+      disponivelAtual < quantity
+    ) {
+      erro = "ESTOQUE_INSUFICIENTE";
+      break;
+    }
+
+    itensValidados.push({
+      ref: productRef,
+      quantity: quantity,
+    });
+  }
+
+  if (erro) {
+    transaction.update(orderRef, {
+      stockReservationStatus: "requires_review",
+      stockReservationError: erro,
+      status: "Revisão de estoque",
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return {failure: erro};
+  }
+
+  if (financeiro.novo) {
+    transaction.set(financeiro.ref, financeiro.dados);
+    if (financeiro.quoteRef) {
+      transaction.update(financeiro.quoteRef,
+          {orderId: financeiro.ref.id});
+    }
+  }
+
+  for (const item of itensValidados) {
+    transaction.update(
+        item.ref,
+        {
+          reservedStock: FieldValue.increment(
+              item.quantity,
+          ),
+        },
+    );
+  }
+
+  transaction.update(orderRef, {
+    ...camposFinanceirosPedido(pedido, financeiro.dados),
+    stockReservationRequired: true,
+    stockReservationStatus: "reserved",
+    stockReservationError: null,
+    stockReservedAt: FieldValue.serverTimestamp(),
+    stockReservedBy: actorUid ? "operator_retry" : "firestore_order_trigger",
+    ...(actorUid ? {status: "Novo", financialValidationError: null,
+      stockProcessingError: null, stockProcessingStatus: null,
+      stockReservationRetriedBy: actorUid} : {}),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  setCustomerActiveOrderInTx(
+      transaction, pedido, orderId, "Novo",
+  );
+
+  console.log(
+      "Estoque reservado para pagamento na entrega.",
+      {
+        orderId: orderId,
+        paymentMethod: metodo,
+      },
+  );
+  return {reserved: true};
+}
+
+exports.chamaeReprocessarReservaPedido = createReservationRetry(
+    db, reservarPagamentoEntrega, prepareCustomerEligibility,
+);
+
 exports.chamaeReservarEstoquePagamentoEntrega = onDocumentCreated(
     {
       document: "orders/{orderId}",
@@ -2959,151 +3121,9 @@ exports.chamaeReservarEstoquePagamentoEntrega = onDocumentCreated(
       }
 
       try {
-        await db.runTransaction(
-            async (transaction) => {
-              const atual = await transaction.get(orderRef);
-
-              if (!atual.exists) {
-                return;
-              }
-
-              const pedido = atual.data() || {};
-              if (isCancelled(pedido)) return;
-
-              const jaReservado =
-                pedido.stockReservationStatus === "reserved" ||
-                pedido.stockReservationStatus === "finalized" ||
-                pedido.stockReservationStatus === "released";
-
-              const itens =
-                  agruparItensEstoque(pedido.itemsList);
-
-              if (!itens || itens.length === 0) {
-                if (jaReservado) return;
-                transaction.update(orderRef, {
-                  stockReservationStatus: "requires_review",
-                  stockReservationError: itens ?
-                    "PEDIDO_SEM_ITENS" : "ITEM_PEDIDO_INVALIDO",
-                  status: "Revisão de estoque",
-                  updatedAt: FieldValue.serverTimestamp(),
-                });
-                return;
-              }
-
-              const financeiro = await prepararFinanceiroPedido(
-                  transaction, orderRef, pedido,
-              );
-              validarPagamentoEntrega(pedido, financeiro.dados);
-
-              if (jaReservado) {
-                if (financeiro.novo) {
-                  transaction.set(financeiro.ref, financeiro.dados);
-                  if (financeiro.quoteRef) {
-                    transaction.update(financeiro.quoteRef,
-                        {orderId: financeiro.ref.id});
-                  }
-                }
-                if (pedido.financialValidationStatus !== "validated") {
-                  transaction.update(orderRef, {
-                    ...camposFinanceirosPedido(pedido, financeiro.dados),
-                    updatedAt: FieldValue.serverTimestamp(),
-                  });
-                }
-                return;
-              }
-
-              const itensValidados = [];
-              let erro = null;
-
-              for (const item of itens) {
-                const productId = item.id;
-                const quantity = item.quantity;
-
-                const productRef =
-                    db.collection("products").doc(productId);
-                const productSnapshot =
-                    await transaction.get(productRef);
-
-                if (!productSnapshot.exists) {
-                  erro = "PRODUTO_NAO_ENCONTRADO";
-                  break;
-                }
-
-                const product = productSnapshot.data() || {};
-                const stockAtual = Number(product.stock);
-                const reservadoAtual = Number(
-                    product.reservedStock || 0,
-                );
-                const disponivelAtual =
-                    stockAtual - reservadoAtual;
-
-                if (
-                  !Number.isFinite(stockAtual) ||
-                  !Number.isFinite(reservadoAtual) ||
-                  reservadoAtual < 0 ||
-                  disponivelAtual < quantity
-                ) {
-                  erro = "ESTOQUE_INSUFICIENTE";
-                  break;
-                }
-
-                itensValidados.push({
-                  ref: productRef,
-                  quantity: quantity,
-                });
-              }
-
-              if (erro) {
-                transaction.update(orderRef, {
-                  stockReservationStatus: "requires_review",
-                  stockReservationError: erro,
-                  status: "Revisão de estoque",
-                  updatedAt: FieldValue.serverTimestamp(),
-                });
-                return;
-              }
-
-              if (financeiro.novo) {
-                transaction.set(financeiro.ref, financeiro.dados);
-                if (financeiro.quoteRef) {
-                  transaction.update(financeiro.quoteRef,
-                      {orderId: financeiro.ref.id});
-                }
-              }
-
-              for (const item of itensValidados) {
-                transaction.update(
-                    item.ref,
-                    {
-                      reservedStock: FieldValue.increment(
-                          item.quantity,
-                      ),
-                    },
-                );
-              }
-
-              transaction.update(orderRef, {
-                ...camposFinanceirosPedido(pedido, financeiro.dados),
-                stockReservationRequired: true,
-                stockReservationStatus: "reserved",
-                stockReservationError: null,
-                stockReservedAt: FieldValue.serverTimestamp(),
-                stockReservedBy: "firestore_order_trigger",
-                updatedAt: FieldValue.serverTimestamp(),
-              });
-              setCustomerActiveOrderInTx(
-                  transaction, pedido, orderId, "Novo",
-              );
-
-              console.log(
-                  "Estoque reservado para pagamento na entrega.",
-                  {
-                    orderId: orderId,
-                    paymentMethod: metodo,
-                  },
-              );
-            },
-        );
+        await db.runTransaction((transaction) => reservarPagamentoEntrega(
+            transaction, orderRef, orderId, metodo,
+        ));
       } catch (error) {
         console.error(
             "Erro ao reservar estoque.",

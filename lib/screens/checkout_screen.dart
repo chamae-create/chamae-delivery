@@ -32,6 +32,8 @@ import '../widgets/delivery_quote_summary.dart' show DeliveryRouteDetails;
 import '../data/customer_orders.dart';
 import '../data/customer_workspace.dart';
 import '../data/customer_verification.dart';
+import '../data/customer_onboarding.dart';
+import 'customer_onboarding_screen.dart';
 
 const bool kEnableSplitPayment = false;
 
@@ -1144,6 +1146,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       await _checkEligibility(
         _deliveryAddress.countryCode,
         widget.cartItems.map((i) => i.id).toList(),
+        reviewDocuments: !aguardandoPix,
       );
       _writeStage = '[workspace]';
       await _workspace!.save({
@@ -1290,6 +1293,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         await _checkEligibility(
           destination.countryCode,
           rows.map((row) => row['id'] as String).toList(),
+          reviewDocuments: payload['pixRequested'] != true,
         );
         if (!current.isFresh()) {
           throw StateError('Cotacao expirada. O pedido nao foi enviado.');
@@ -1404,8 +1408,34 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     }
   }
 
-  Future<void> _checkEligibility(String? country, List<String> ids) async {
+  Future<void> _ensureCurrentDocuments() async {
+    final repository = FirebaseCustomerOnboarding();
+    final state = await repository.loadForCheckout();
+    if (state.acceptedCurrent) return;
+    if (!mounted || !state.policy.available) {
+      throw StateError('Confira os documentos vigentes para continuar.');
+    }
+    final navigator = Navigator.of(context);
+    final profile = Map<String, dynamic>.of(state.profile)..remove('acceptedAt');
+    final confirmed = await navigator.push<bool>(
+      MaterialPageRoute(builder: (_) => CustomerOnboardingScreen(
+        state: CustomerOnboardingState(state.policy, profile),
+        repository: repository,
+        onComplete: () => navigator.pop(true),
+      )),
+    );
+    if (confirmed != true || !(await repository.loadForCheckout()).acceptedCurrent) {
+      throw StateError('Confira e aceite os documentos vigentes para continuar.');
+    }
+  }
+
+  Future<void> _checkEligibility(
+    String? country,
+    List<String> ids, {
+    bool reviewDocuments = false,
+  }) async {
     final messages = context.l10n;
+    if (reviewDocuments) await _ensureCurrentDocuments();
     try {
       final result =
           await FirebaseFunctions.instanceFor(region: 'southamerica-east1')

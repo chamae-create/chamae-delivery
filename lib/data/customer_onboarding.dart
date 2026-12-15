@@ -181,6 +181,25 @@ class FirebaseCustomerOnboarding implements CustomerOnboardingRepository {
     }
   }
 
+  Future<CustomerOnboardingState> loadForCheckout() async {
+    _check();
+    const server = GetOptions(source: Source.server);
+    final db = FirebaseFirestore.instance;
+    final documents = await Future.wait([
+      db.collection('customerPolicies').doc('current').get(server),
+      db.collection('customerProfiles').doc(uid).get(server),
+    ]).timeout(const Duration(seconds: 12));
+    _check();
+    final policy = documents.first.data();
+    if (policy == null) {
+      throw StateError('Os documentos vigentes estão indisponíveis. Tente novamente.');
+    }
+    return CustomerOnboardingState(
+      CustomerPolicy.fromMap(policy),
+      documents.last.data() ?? const {},
+    );
+  }
+
   @override
   Future<CustomerOnboardingState> load() async {
     _check();
