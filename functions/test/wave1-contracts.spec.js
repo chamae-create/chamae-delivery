@@ -249,7 +249,12 @@ test("[P0-04 & P2-03] courier push registration, notification trigger & invalid 
     },
   });
   await transport.send("rider1", {title: "Nova", body: "Corpo", orderId: "o1", assignmentId: "assign1"}, "assign1");
-  assert.equal(sentPayloads[0].android.notification.channelId, "chamae_assignments_v2");
+  assert.deepEqual(sentPayloads[0].notification, {title: "Nova", body: "Corpo"});
+  assert.deepEqual(sentPayloads[0].android, {priority: "high", notification: {
+    channelId: "chamae_offers_high", sound: "default", defaultVibrateTimings: true, visibility: "public",
+  }});
+  assert.equal(sentPayloads[0].apns.headers["apns-priority"], "10");
+  assert.deepEqual(sentPayloads[0].apns.payload.aps.alert, {title: "Nova", body: "Corpo"});
 
   const fnDefs = createCourierNotificationFunctions(db);
   assert.equal(fnDefs.chamaeEnviarNotificacaoMotoboy.__endpoint.eventTrigger.retry, true);

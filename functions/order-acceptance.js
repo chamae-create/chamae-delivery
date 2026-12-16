@@ -25,6 +25,14 @@ const TERMINAL_ORDER_STATUSES = new Set([
   "entregue",
   "cancelado",
   "cancelada",
+  "recusado",
+  "recusada",
+  "rejeitado",
+  "rejeitada",
+  "rejected",
+  "delivered",
+  "cancelled",
+  "canceled",
 ]);
 
 function isTerminalOrderStatus(status) {

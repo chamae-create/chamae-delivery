@@ -100,7 +100,8 @@ class _CartScreenState extends State<CartScreen> {
         builder: (context, open, hoursLabel) {
           final items = widget.items();
           final subtotalCentavos = LaunchFinancialPolicy.itemsSubtotalCentavos(
-            items.map((item) => (unitPrice: item.price, quantity: item.quantity)),
+            items.map(
+                (item) => (unitPrice: item.price, quantity: item.quantity)),
           );
           final cartAmounts = LaunchFinancialPolicy.calculateOrderAmounts(
             subtotalCentavos: subtotalCentavos,
@@ -314,7 +315,9 @@ class _CartScreenState extends State<CartScreen> {
     return StreamBuilder<List<Map<String, dynamic>>>(
       stream: _activeOrdersStream,
       builder: (context, snapshot) {
-        final active = snapshot.data ?? const [];
+        final active = (snapshot.data ?? const <Map<String, dynamic>>[])
+            .where((order) => !CustomerOrders.isTerminalOrRejectedOrder(order))
+            .toList(growable: false);
         final activeOrder = active.isEmpty ? null : active.first;
         if (activeOrder == null) {
           return GoldPrimaryButton(

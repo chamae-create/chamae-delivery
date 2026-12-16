@@ -92,7 +92,9 @@ async function moveOrder(db, request, operation, resolveReservation,
       if (receipt.data().fingerprint !== fingerprint && !legacyReplay) {
         throw new HttpsError("already-exists", "Tentativa já utilizada.");
       }
-      return {orderId: id, status: next, replayed: true};
+      const current = operation === "separate" ? (await tx.get(ref)).data() : null;
+      const ticket = current?.status === next ? current.pickupQrPayload : null;
+      return {orderId: id, status: next, replayed: true, ...(ticket ? {pickupQrPayload: ticket} : {})};
     }
     const snapshot = await tx.get(ref);
     if (!snapshot.exists) {
@@ -178,12 +180,10 @@ async function moveOrder(db, request, operation, resolveReservation,
     if (operation === "separate") {
       openOfferPlan = await prepareOpenOfferInTx(
           tx, db, id, order, financial.data(), actorUid);
-      const existingQr = typeof order.pickupQrPayload === "string" ? order.pickupQrPayload : "";
-      if (!existingQr && typeof internal.signOpenPoolTicket === "function") {
-        try {
-          preSignedQrPayload = await internal.signOpenPoolTicket(id);
-        } catch (_) {
-          preSignedQrPayload = null;
+      if (!order.pickupQrPayload && typeof internal.signOpenPoolTicket === "function") {
+        preSignedQrPayload = await internal.signOpenPoolTicket(id);
+        if (typeof preSignedQrPayload !== "string" || !preSignedQrPayload) {
+          reject("QR de retirada indisponível. Tente iniciar a separação novamente.");
         }
       }
     }
@@ -264,7 +264,8 @@ async function moveOrder(db, request, operation, resolveReservation,
       previous: previous.exists ? previous.data() : {}, actorUid});
     tx.create(ledgerRef, {orderId: id, actorUid, operation, fingerprint,
       createdAt: FieldValue.serverTimestamp()});
-    return {orderId: id, status: next, replayed: false};
+    const ticket = operation === "separate" ? preSignedQrPayload || order.pickupQrPayload : null;
+    return {orderId: id, status: next, replayed: false, ...(ticket ? {pickupQrPayload: ticket} : {})};
   });
 }
 

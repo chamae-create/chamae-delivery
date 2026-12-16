@@ -572,24 +572,22 @@ async function ensureOpenOfferForOrder(db, orderId, actorUid = "store_auto_dispa
     const orderSnap = await tx.get(orderRef);
     if (!orderSnap.exists) return {published: false, reason: "ORDER_NOT_FOUND"};
     const order = orderSnap.data() || {};
-    if (order.status !== "Em Separação" || order.courierUid || order.h03OfferId || !readyForDispatch(order)) {
+    if (order.status !== "Em Separação" || order.courierUid || !readyForDispatch(order)) {
       return {published: false, reason: "ORDER_NOT_WAITING_OFFER"};
     }
     const finSnap = await tx.get(db.doc(`orderFinancials/${orderId}`));
     if (!finSnap.exists) return {published: false, reason: "FINANCIAL_MISSING"};
-    const plan = await prepareOpenOfferInTx(tx, db, orderId, order, finSnap.data(), actorUid);
-    if (plan.skipped) return {published: false, reason: "ALREADY_ASSIGNED"};
+    const plan = order.h03OfferId ? null :
+      await prepareOpenOfferInTx(tx, db, orderId, order, finSnap.data(), actorUid);
+    if (plan?.skipped) return {published: false, reason: "ALREADY_ASSIGNED"};
     let preSignedQrPayload = null;
     if (!order.pickupQrPayload && typeof opts.signOpenPoolTicket === "function") {
-      try {
-        preSignedQrPayload = await opts.signOpenPoolTicket(orderId);
-      } catch (_) {
-        preSignedQrPayload = null;
-      }
+      preSignedQrPayload = await opts.signOpenPoolTicket(orderId);
+      if (typeof preSignedQrPayload !== "string" || !preSignedQrPayload) throw new Error("PICKUP_QR_UNAVAILABLE");
     }
-    plan.write();
+    plan?.write();
     const patch = {
-      ...plan.orderPatch,
+      ...plan?.orderPatch,
       ...(preSignedQrPayload ? {
         pickupQrPayload: preSignedQrPayload,
         pickupTicketIssuedAt: FieldValue.serverTimestamp(),
@@ -600,10 +598,10 @@ async function ensureOpenOfferForOrder(db, orderId, actorUid = "store_auto_dispa
     }
     return {
       published: true,
-      reused: plan.reused === true,
-      offerId: plan.offerId,
-      displayOrderId: plan.displayOrderId,
-      amountMinor: plan.amountMinor,
+      reused: !plan || plan.reused === true,
+      offerId: plan?.offerId || order.h03OfferId,
+      displayOrderId: plan?.displayOrderId,
+      amountMinor: plan?.amountMinor,
       qrIssued: Boolean(preSignedQrPayload || order.pickupQrPayload),
     };
   });

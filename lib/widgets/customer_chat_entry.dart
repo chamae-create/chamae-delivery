@@ -14,8 +14,22 @@ class CustomerChatEntry extends StatefulWidget {
 
 class _CustomerChatEntryState extends State<CustomerChatEntry> {
   Stream<Map<String, dynamic>>? _stream;
+
+  String? get _cancellationMessage {
+    final order = widget.order;
+    final reason = order['cancelReasonText'];
+    return order['status'] == 'Cancelado' &&
+            order['financialValidationStatus'] != 'validated' &&
+            order['canceledBy'] is String &&
+            reason is String &&
+            reason.trim().isNotEmpty
+        ? reason.trim()
+        : null;
+  }
+
   void _watch() {
     _stream = widget.metadata;
+    if (_cancellationMessage != null) return;
     if (_stream == null && Firebase.apps.isNotEmpty) {
       _stream = chatSessionStream(
           FirebaseAuth.instance.idTokenChanges().map((u) => u?.uid),
@@ -39,6 +53,9 @@ class _CustomerChatEntryState extends State<CustomerChatEntry> {
   void didUpdateWidget(covariant CustomerChatEntry oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.order['_documentId'] != widget.order['_documentId'] ||
+        oldWidget.order['status'] != widget.order['status'] ||
+        oldWidget.order['financialValidationStatus'] !=
+            widget.order['financialValidationStatus'] ||
         oldWidget.metadata != widget.metadata) {
       _watch();
     }
@@ -60,16 +77,22 @@ class _CustomerChatEntryState extends State<CustomerChatEntry> {
                 : 'Falar com a loja'),
             onPressed: () => showDialog<void>(
                 context: context,
-                builder: (_) =>
-                    AlertDialog(
+                builder: (_) => AlertDialog(
                         title: const Text('Falar com a loja'),
                         content: SizedBox(
                             width: 520,
                             child: SingleChildScrollView(
-                                child: OrderChat(
-                                    orderId:
-                                        widget.order['_documentId'] as String,
-                                    order: widget.order))),
+                                child: switch (_cancellationMessage) {
+                              final String reason => ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text('Loja'),
+                                  subtitle: Text(reason),
+                                ),
+                              null => OrderChat(
+                                  orderId:
+                                      widget.order['_documentId'] as String,
+                                  order: widget.order),
+                            })),
                         actions: [
                           TextButton(
                               onPressed: () => Navigator.pop(context),

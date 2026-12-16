@@ -155,8 +155,7 @@ class _TrackingViewState extends State<TrackingView> {
     final docId = data['_documentId'];
     if (docId is! String || docId.trim().isEmpty) return;
 
-    final isPaidPix =
-        data['paymentStatus'] == 'Pago' &&
+    final isPaidPix = data['paymentStatus'] == 'Pago' &&
         (data['pixRequested'] == true || data['paymentMethod'] == 'PIX');
 
     final confirmed = await showDialog<bool>(
@@ -248,7 +247,8 @@ class _TrackingViewState extends State<TrackingView> {
               child: SingleChildScrollView(
                 child: CustomerFeedback(
                   title: 'Não foi possível acompanhar o pedido.',
-                  message: 'Confira sua conexão e tente novamente. Essa falha não confirma o cancelamento do pedido.',
+                  message:
+                      'Confira sua conexão e tente novamente. Essa falha não confirma o cancelamento do pedido.',
                   icon: Icons.cloud_off_outlined,
                   onRetry: onRetry,
                 ),
@@ -294,12 +294,10 @@ class _TrackingViewState extends State<TrackingView> {
           }
           final pendingValidation =
               data['financialValidationStatus'] != 'validated' &&
-              ['Novo', 'Aguardando pagamento'].contains(status);
-          final needsReview =
-              data['financialValidationStatus'] == 'rejected' ||
+                  ['Novo', 'Aguardando pagamento'].contains(status);
+          final needsReview = data['financialValidationStatus'] == 'rejected' ||
               ['Revisão financeira', 'Revisão de estoque'].contains(status);
-          final courier =
-              data['courierUid'] is String &&
+          final courier = data['courierUid'] is String &&
                   (data['courierUid'] as String).trim().isNotEmpty &&
                   data['courierName'] is String &&
                   (data['courierName'] as String).trim().isNotEmpty
@@ -310,15 +308,15 @@ class _TrackingViewState extends State<TrackingView> {
                   'Aguardando Retirada',
                   'Aguardando pagamento',
                 ].contains(status)
-              ? 'Aguardando atribuição'
-              : 'Entregador não informado';
+                  ? 'Aguardando atribuição'
+                  : 'Entregador não informado';
           final address = data['address']?.toString().trim().isNotEmpty == true
               ? data['address'].toString()
               : 'Endereço não informado';
           final total =
               data['totalBRL'] is num && (data['totalBRL'] as num).isFinite
-              ? (data['totalBRL'] as num).toDouble()
-              : null;
+                  ? (data['totalBRL'] as num).toDouble()
+                  : null;
 
           final currentStep = pendingValidation || needsReview
               ? -1
@@ -354,14 +352,14 @@ class _TrackingViewState extends State<TrackingView> {
                     title: needsReview
                         ? 'Vamos conferir seu pedido'
                         : pendingValidation && status == 'Novo'
-                        ? 'Conferindo seu pedido'
-                        : customerStatus(status),
+                            ? 'Conferindo seu pedido'
+                            : customerStatus(status),
                     subtitle: 'Pedido ${customerOrderLabel(data, orderId)}',
                     icon: status == 'Concluído'
                         ? Icons.check_circle_outline
                         : status == 'Cancelado'
-                        ? Icons.cancel_outlined
-                        : Icons.two_wheeler_rounded,
+                            ? Icons.cancel_outlined
+                            : Icons.two_wheeler_rounded,
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -431,7 +429,7 @@ class _TrackingViewState extends State<TrackingView> {
                       );
                       final largeText =
                           MediaQuery.textScalerOf(context).scale(1) > 1.3 ||
-                          constraints.maxWidth < 250;
+                              constraints.maxWidth < 250;
                       if (largeText) {
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -527,7 +525,8 @@ class _TrackingViewState extends State<TrackingView> {
                           ? 'O prazo de 5 minutos para pagamento PIX encerrou e o pedido foi cancelado automaticamente.'
                           : data['paymentStatus'] == 'Estornado'
                               ? 'Pedido cancelado antes do aceite da loja. Estorno PIX confirmado${data['mercadoPagoRefundId'] != null ? ' (${data['mercadoPagoRefundId']})' : ''}.'
-                              : data['paymentStatus'] == 'Estorno em processamento'
+                              : data['paymentStatus'] ==
+                                      'Estorno em processamento'
                                   ? 'Pedido cancelado antes do aceite da loja. O estorno PIX está em processamento.'
                                   : 'Este pedido foi cancelado e você já pode fazer um novo pedido.',
                       icon: Icons.cancel_outlined,
@@ -587,8 +586,14 @@ class _TrackingViewState extends State<TrackingView> {
                           : () => _confirmAndCancelOrder(data),
                     ),
                   ),
-                if (data['financialValidationStatus'] == 'validated' &&
-                    data['_documentId'] is String)
+                if (data['_documentId'] is String &&
+                    (data['financialValidationStatus'] == 'validated' ||
+                        (status == 'Cancelado' &&
+                            data['canceledBy'] is String &&
+                            data['cancelReasonText'] is String &&
+                            (data['cancelReasonText'] as String)
+                                .trim()
+                                .isNotEmpty)))
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: CustomerChatEntry(order: data),
@@ -683,21 +688,21 @@ class _CourierAvatarState extends State<_CourierAvatar> {
   }
 
   Widget _fallback() => Image.asset(
-    'assets/images/states/tracking_moto.jpg',
-    fit: BoxFit.cover,
-    errorBuilder: (_, __, ___) => Container(
-      padding: const EdgeInsets.all(10),
-      decoration: const BoxDecoration(
-        gradient: CustomerVisual.gold,
-        shape: BoxShape.circle,
-      ),
-      child: const Icon(
-        Icons.two_wheeler_rounded,
-        size: 22,
-        color: AppTheme.obsidianDark,
-      ),
-    ),
-  );
+        'assets/images/states/tracking_moto.jpg',
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => Container(
+          padding: const EdgeInsets.all(10),
+          decoration: const BoxDecoration(
+            gradient: CustomerVisual.gold,
+            shape: BoxShape.circle,
+          ),
+          child: const Icon(
+            Icons.two_wheeler_rounded,
+            size: 22,
+            color: AppTheme.obsidianDark,
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {

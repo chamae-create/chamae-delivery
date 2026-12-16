@@ -42,6 +42,16 @@ async function registerCourierPushToken(db, request) {
   }, {merge: true});
   return {registered: true};
 }
+function courierAlertPayload(title, body) {
+  return {
+    notification: {title, body},
+    android: {priority: "high", notification: {channelId: "chamae_offers_high",
+      sound: "default", defaultVibrateTimings: true, visibility: "public"}},
+    apns: {headers: {"apns-priority": "10", "apns-push-type": "alert"},
+      payload: {aps: {alert: {title, body}, sound: "default", badge: 1, "content-available": 1}}},
+  };
+}
+
 function createFcmCourierTransport(db, messaging = null) {
   return {
     async send(uid, payload, assignmentId) {
@@ -55,28 +65,18 @@ function createFcmCourierTransport(db, messaging = null) {
       const sender = messaging || getMessaging();
       const response = await sender.sendEachForMulticast({
         tokens,
-        notification: {
-          title: payload.title,
-          body: payload.body,
-        },
+        ...courierAlertPayload(payload.title, payload.body),
         data: {
           kind: String(payload.kind || "courier_assignment"),
           version: String(payload.version || "2"),
           orderId: String(payload.orderId || ""),
           assignmentId: String(payload.assignmentId || assignmentId || ""),
         },
-        android: {
-          priority: "high",
-          notification: {
-            channelId: "chamae_assignments_v2",
-            sound: "default",
-          },
-        },
-        apns: {
-          headers: {"apns-priority": "10"},
-          payload: {aps: {sound: "default", contentAvailable: true}},
-        },
       });
+      const codes = [...new Set((response.responses || []).map((item) => item?.error?.code).filter(Boolean))];
+      const messageIds = (response.responses || []).map((item) => item?.messageId).filter(Boolean);
+      if (!messaging) console.info("Courier assignment FCM result", {assignmentId,
+        sent: response.successCount || 0, failed: response.failureCount || 0, codes, messageIds});
       const invalidTokens = [];
       if (Array.isArray(response.responses)) {
         response.responses.forEach((item, index) => {
@@ -97,7 +97,7 @@ function createFcmCourierTransport(db, messaging = null) {
         }
         await db.collection("couriers").doc(uid).set(cleanup, {merge: true});
       }
-      return {sent: response.successCount || 0, failed: response.failureCount || 0};
+      return {sent: response.successCount || 0, failed: response.failureCount || 0, codes};
     },
   };
 }
@@ -129,7 +129,7 @@ function enqueueNotice(tx, db, orderId, assignmentId, uid, profile) {
 async function deliverNotice(db, assignmentId, transport) {
   const ref = db.doc(`courierNotificationOutbox/${assignmentId}`);
   const notice = (await ref.get()).data();
-  if (!notice || notice.sentAt || notice.discardedAt) return false;
+  if (!notice || notice.sentAt || notice.discardedAt || notice.failedAt) return false;
   const profile = (await db.doc(`couriers/${notice.courierUid}`).get()).data();
   const order = (await db.doc(`orders/${notice.orderId}`).get()).data();
   if (!isApprovedCourierProfile(profile) || profile.online !== true || !order ||
@@ -141,12 +141,20 @@ async function deliverNotice(db, assignmentId, transport) {
     await ref.update({discardedAt: FieldValue.serverTimestamp()}); return false;
   }
   if (!transport) throw new Error("FCM_NOT_CONFIGURED");
-  await transport.send(notice.courierUid, notice.kind === "courier_assignment" ? assignmentNotice(notice.orderId,
+  const result = await transport.send(notice.courierUid, notice.kind === "courier_assignment" ? assignmentNotice(notice.orderId,
       notice.assignmentId) :
     {kind: notice.kind, version: "2", orderId: notice.orderId, assignmentId: notice.assignmentId,
       title: notice.title, body: notice.body}, assignmentId);
+  if (!result?.sent) {
+    if (result?.codes?.some((code) => ["messaging/server-unavailable", "messaging/internal-error"].includes(code))) {
+      throw new Error("COURIER_FCM_TEMPORARILY_UNAVAILABLE");
+    }
+    await ref.update({failedAt: FieldValue.serverTimestamp(),
+      failureReason: result?.reason || "fcm_rejected", failureCodes: result?.codes || []});
+    return false;
+  }
   await ref.update({sentAt: FieldValue.serverTimestamp()});
   return true;
 }
 module.exports = {assignmentNotice, enqueueNotice, deliverNotice, collectCourierTokens,
-  registerCourierPushToken, createFcmCourierTransport, createCourierNotificationFunctions};
+  courierAlertPayload, registerCourierPushToken, createFcmCourierTransport, createCourierNotificationFunctions};

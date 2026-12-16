@@ -3585,11 +3585,12 @@ exports.chamaeFilaAutomaticaMotoboy = onDocumentWritten(
       document: "orders/{orderId}",
       region: "southamerica-east1",
       maxInstances: 5,
+      retry: true,
       secrets: pickupRuntime.secrets,
     },
     async (event) => {
       const after = event.data?.after?.data() || null;
-      if (!after || after.courierUid || after.h03OfferId ||
+      if (!after || after.courierUid || (after.h03OfferId && after.pickupQrPayload) ||
           after.financialValidationStatus !== "validated" ||
           after.status !== "Em Separação" ||
           (after.courierDispatchState === "offer_open" && after.pickupQrPayload)) {

@@ -167,7 +167,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     if (ordersStream != null) {
       _activeOrdersSub = ordersStream.listen((orders) {
         if (!mounted) return;
-        final first = orders.isEmpty ? null : orders.first;
+        final active = orders.where(
+          (order) => !CustomerOrders.isTerminalOrRejectedOrder(order),
+        );
+        final first = active.firstOrNull;
         if (_activeOrder?['_documentId'] != first?['_documentId'] ||
             _activeOrder?['status'] != first?['status']) {
           setState(() => _activeOrder = first);
@@ -997,30 +1000,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     };
   }
 
-  static const Set<String> _terminalOrderStatuses = {
-    'concluído',
-    'concluido',
-    'entregue',
-    'delivered',
-    'cancelado',
-    'cancelada',
-    'cancelled',
-    'canceled',
-    'rejeitado',
-    'rejeitada',
-    'recusado',
-    'recusada',
-    'rejected',
-  };
-
-  bool _isTerminalOrRejectedOrder(Map<String, dynamic> data) {
-    final status = (data['status'] ?? 'Novo').toString().trim().toLowerCase();
-    if (_terminalOrderStatuses.contains(status)) return true;
-    final finStatus =
-        data['financialValidationStatus']?.toString().trim().toLowerCase();
-    return finStatus == 'rejected';
-  }
-
   Future<_CreatedOrder> _criarPedidoDocumento({
     required bool aguardandoPix,
   }) async {
@@ -1062,7 +1041,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 .timeout(const Duration(seconds: 8));
             existsOnServer = existingPending.exists;
             if (existingPending.exists) {
-              if (_isTerminalOrRejectedOrder(
+              if (CustomerOrders.isTerminalOrRejectedOrder(
                 existingPending.data() ?? const <String, dynamic>{},
               )) {
                 staleTerminal = true;
@@ -1087,7 +1066,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             !existsOnServer &&
             (savedPix != aguardandoPix ||
                 savedMethod != _paymentMethodForOrder ||
-                (_quote != null && savedFee != null && savedFee != _quote!.fee) ||
+                (_quote != null &&
+                    savedFee != null &&
+                    savedFee != _quote!.fee) ||
                 (savedTotal != null && savedTotal != _launchAmounts.totalBRL));
         if (staleUnsentMismatch) {
           debugPrint(
@@ -1127,7 +1108,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             .get()
             .timeout(const Duration(seconds: 8));
         for (final doc in existing.docs) {
-          if (!_isTerminalOrRejectedOrder(doc.data())) {
+          if (!CustomerOrders.isTerminalOrRejectedOrder(doc.data())) {
             if (mounted) {
               setState(
                   () => _activeOrder = {...doc.data(), '_documentId': doc.id});
@@ -1416,16 +1397,20 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       throw StateError('Confira os documentos vigentes para continuar.');
     }
     final navigator = Navigator.of(context);
-    final profile = Map<String, dynamic>.of(state.profile)..remove('acceptedAt');
+    final profile = Map<String, dynamic>.of(state.profile)
+      ..remove('acceptedAt');
     final confirmed = await navigator.push<bool>(
-      MaterialPageRoute(builder: (_) => CustomerOnboardingScreen(
-        state: CustomerOnboardingState(state.policy, profile),
-        repository: repository,
-        onComplete: () => navigator.pop(true),
-      )),
+      MaterialPageRoute(
+          builder: (_) => CustomerOnboardingScreen(
+                state: CustomerOnboardingState(state.policy, profile),
+                repository: repository,
+                onComplete: () => navigator.pop(true),
+              )),
     );
-    if (confirmed != true || !(await repository.loadForCheckout()).acceptedCurrent) {
-      throw StateError('Confira e aceite os documentos vigentes para continuar.');
+    if (confirmed != true ||
+        !(await repository.loadForCheckout()).acceptedCurrent) {
+      throw StateError(
+          'Confira e aceite os documentos vigentes para continuar.');
     }
   }
 
@@ -1544,7 +1529,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         ),
       );
     } catch (e, st) {
-      debugPrint('$_writeStage Checkout _iniciarPagamentoPixReal erro: $e\n$st');
+      debugPrint(
+          '$_writeStage Checkout _iniciarPagamentoPixReal erro: $e\n$st');
       await _clearUnsentPendingOnError(e);
       if (!mounted) return;
       setState(() => _isLoading = false);
@@ -1719,8 +1705,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(
-                      localizedLabel(context,
-                          method == 'Maquininha' ? 'Cartão na entrega' : method),
+                      localizedLabel(
+                          context,
+                          method == 'Maquininha'
+                              ? 'Cartão na entrega'
+                              : method),
                       maxLines: 1,
                       softWrap: false,
                       textAlign: TextAlign.center,
@@ -2631,7 +2620,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                                 .toString()
                                                 .trim()
                                             : (docId ?? '');
-                                        if (friendlyId.isEmpty && docId == null) {
+                                        if (friendlyId.isEmpty &&
+                                            docId == null) {
                                           return;
                                         }
                                         Navigator.push(

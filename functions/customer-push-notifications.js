@@ -1,6 +1,7 @@
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const {createHash} = require("node:crypto");
 const {onDocumentUpdated, onDocumentCreated} = require("firebase-functions/v2/firestore");
+const {courierAlertPayload} = require("./courier-notifications");
 const {FieldValue} = require("firebase-admin/firestore");
 const {getMessaging} = require("firebase-admin/messaging");
 
@@ -309,11 +310,13 @@ async function notifyCouriersOrderAccepted(db, event, messaging = null) {
   if (!change || !change.after || !change.after.exists) return {sent: 0};
   const before = change.before && change.before.exists ? change.before.data() : {};
   const after = change.after.data() || {};
-  if (normalizeStatusKey(before.status) === "em separacao" ||
-      normalizeStatusKey(after.status) !== "em separacao" || after.courierUid) {
+  const preparing = ["em separacao", "em preparacao"];
+  if (preparing.includes(normalizeStatusKey(before.status)) ||
+      !preparing.includes(normalizeStatusKey(after.status)) || after.courierUid) {
     return {sent: 0, reason: "not_acceptance"};
   }
   const snap = await db.collection("couriers").where("online", "==", true).limit(200).get();
+  const orderId = String(event.params.orderId);
   const tokens = new Set();
   for (const d of snap.docs) {
     const c = d.data() || {};
@@ -321,19 +324,29 @@ async function notifyCouriersOrderAccepted(db, event, messaging = null) {
         c.enabled === false) continue;
     for (const t of collectCustomerTokens([c])) tokens.add(t);
   }
-  if (!tokens.size) return {sent: 0, reason: "no_tokens"};
+  if (!tokens.size) {
+    if (!messaging) console.info("Courier offer push skipped", {orderId, reason: "no_tokens"});
+    return {sent: 0, reason: "no_tokens"};
+  }
+  const title = "Nova entrega disponível";
+  const body = "Uma corrida da Pit Stop V8 aguarda seu aceite.";
   const res = await (messaging || getMessaging()).sendEachForMulticast({
     tokens: Array.from(tokens),
-    notification: {title: "Nova entrega disponível", body: "Uma corrida da Pit Stop V8 aguarda seu aceite."},
+    ...courierAlertPayload(title, body),
     data: {
       kind: "open_offer",
       version: "2",
-      orderId: String(event.params.orderId),
-      assignmentId: `pool_${event.params.orderId}`,
+      orderId,
+      assignmentId: `pool_${orderId}`,
     },
-    android: {priority: "high", notification: {channelId: "chamae_assignments_v2", sound: "default"}},
-    apns: {headers: {"apns-priority": "10"}, payload: {aps: {sound: "default", contentAvailable: true}}},
+
   });
+  if (!messaging) {
+    const codes = [...new Set((res.responses || []).map((item) => item?.error?.code).filter(Boolean))];
+    const messageIds = (res.responses || []).map((item) => item?.messageId).filter(Boolean);
+    console.info("Courier offer FCM result", {orderId, sent: res.successCount || 0,
+      failed: res.failureCount || 0, codes, messageIds});
+  }
   return {sent: res.successCount || 0, failed: res.failureCount || 0};
 }
 
