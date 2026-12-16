@@ -304,24 +304,25 @@ async function notifyChatMessage(db, event, messaging = null) {
   return {sent: res.successCount || 0, failed: res.failureCount || 0};
 }
 
-/** Push to ON couriers when the store accepts an order (Novo -> Em Separação). */
+/** Push to available couriers when the order first enters the open pool. */
 async function notifyCouriersOrderAccepted(db, event, messaging = null) {
   const change = event && event.data;
   if (!change || !change.after || !change.after.exists) return {sent: 0};
   const before = change.before && change.before.exists ? change.before.data() : {};
   const after = change.after.data() || {};
   const preparing = ["em separacao", "em preparacao"];
-  if (preparing.includes(normalizeStatusKey(before.status)) ||
-      !preparing.includes(normalizeStatusKey(after.status)) || after.courierUid) {
+  const inPool = (order) => preparing.includes(normalizeStatusKey(order.status)) &&
+    order.courierDispatchState === "offer_open" && !order.courierUid;
+  if (inPool(before) || !inPool(after)) {
     return {sent: 0, reason: "not_acceptance"};
   }
-  const snap = await db.collection("couriers").where("online", "==", true).limit(200).get();
+  const snap = await db.collection("couriers").where("online", "==", true).get();
   const orderId = String(event.params.orderId);
   const tokens = new Set();
   for (const d of snap.docs) {
     const c = d.data() || {};
     if (c.approvalStatus !== "approved" || c.administrativeState !== "active" ||
-        c.enabled === false) continue;
+        c.enabled === false || c.isActive === false || c.active === false || c.accountClosureStatus != null) continue;
     for (const t of collectCustomerTokens([c])) tokens.add(t);
   }
   if (!tokens.size) {
@@ -330,8 +331,7 @@ async function notifyCouriersOrderAccepted(db, event, messaging = null) {
   }
   const title = "Nova entrega disponível";
   const body = "Uma corrida da Pit Stop V8 aguarda seu aceite.";
-  const res = await (messaging || getMessaging()).sendEachForMulticast({
-    tokens: Array.from(tokens),
+  const message = {
     ...courierAlertPayload(title, body),
     data: {
       kind: "open_offer",
@@ -339,15 +339,27 @@ async function notifyCouriersOrderAccepted(db, event, messaging = null) {
       orderId,
       assignmentId: `pool_${orderId}`,
     },
-
-  });
-  if (!messaging) {
-    const codes = [...new Set((res.responses || []).map((item) => item?.error?.code).filter(Boolean))];
-    const messageIds = (res.responses || []).map((item) => item?.messageId).filter(Boolean);
-    console.info("Courier offer FCM result", {orderId, sent: res.successCount || 0,
-      failed: res.failureCount || 0, codes, messageIds});
+  };
+  const recipients = Array.from(tokens);
+  const sender = messaging || getMessaging();
+  const summary = {sent: 0, failed: 0};
+  const codes = new Set();
+  const messageIds = [];
+  for (let offset = 0; offset < recipients.length; offset += 500) {
+    const response = await sender.sendEachForMulticast({
+      ...message, tokens: recipients.slice(offset, offset + 500),
+    });
+    summary.sent += response.successCount || 0;
+    summary.failed += response.failureCount || 0;
+    for (const result of response.responses || []) {
+      if (result?.error?.code) codes.add(result.error.code);
+      if (result?.messageId) messageIds.push(result.messageId);
+    }
   }
-  return {sent: res.successCount || 0, failed: res.failureCount || 0};
+  if (!messaging) {
+    console.info("Courier offer FCM result", {orderId, ...summary, codes: Array.from(codes), messageIds});
+  }
+  return summary;
 }
 
 /** Creates Firebase v2 push notification triggers and callables.

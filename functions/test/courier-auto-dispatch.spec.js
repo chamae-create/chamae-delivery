@@ -474,7 +474,7 @@ describe("Automatic delivery offer dispatch & COURIER_NOT_ELIGIBLE fix", () => {
       params: {orderId: "AhlVHjzMGgd4YO1c6JnX"},
       data: {
         before: {exists: true, data: () => ({status: "Novo"})},
-        after: {exists: true, data: () => ({status: "Em Separação"})},
+        after: {exists: true, data: () => ({status: "Em Separação", courierDispatchState: "offer_open"})},
       },
     }, fakeMessaging);
     assert.equal(courierPush.sent, 1);
