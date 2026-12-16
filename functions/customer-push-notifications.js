@@ -1,4 +1,5 @@
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
+const {createHash} = require("node:crypto");
 const {onDocumentUpdated, onDocumentCreated} = require("firebase-functions/v2/firestore");
 const {FieldValue} = require("firebase-admin/firestore");
 const {getMessaging} = require("firebase-admin/messaging");
@@ -30,7 +31,7 @@ function buildOrderStatusNotification(status, orderId, friendlyId) {
     friendlyId.trim() :
     `#${String(orderId || "").slice(0, 8).toUpperCase()}`;
 
-  if (key === "em separacao") {
+  if (key === "em separacao" || key === "em preparacao") {
     return {
       key: "separacao",
       title: `Pedido ${code} em separação`,
@@ -59,6 +60,36 @@ function buildOrderStatusNotification(status, orderId, friendlyId) {
     };
   }
   return null;
+}
+
+function orderStatusValue(order) {
+  return [order.status, order.orderStatus, order.fulfillmentStatus]
+      .find((value) => typeof value === "string" && value.trim())?.trim() || "";
+}
+
+function customerAlertPayload({title, body}, data) {
+  return {
+    notification: {title, body},
+    data,
+    android: {priority: "high", notification: {channelId: "chamae_orders_high", sound: "default"}},
+    apns: {
+      headers: {"apns-priority": "10", "apns-push-type": "alert"},
+      payload: {aps: {alert: {title, body}, sound: "default", badge: 1, "content-available": 1}},
+    },
+  };
+}
+
+async function claimOrderStatusPush(db, event, orderId, stage) {
+  if (!event.id) return true;
+  const key = createHash("sha256").update(JSON.stringify([event.id, orderId, stage])).digest("hex");
+  const receipt = db.collection("customerOrderStatusPushReceipts").doc(key);
+  try {
+    await receipt.create({orderId, stage, attemptedAt: FieldValue.serverTimestamp()});
+    return true;
+  } catch (error) {
+    if (error.code === 6 || error.code === "already-exists") return false;
+    throw error;
+  }
 }
 
 /** Extracts valid unique FCM tokens from user and profile documents.
@@ -138,16 +169,17 @@ async function notifyOrderStatusChange(db, event, messaging = null) {
     (change.before.data() || {}) : {};
   const after = change.after.data() || {};
 
-  const prevStatus = normalizeStatusKey(before.status);
-  const nextStatusRaw = typeof after.status === "string" ? after.status.trim() : "";
+  const prevStatus = normalizeStatusKey(orderStatusValue(before));
+  const nextStatusRaw = orderStatusValue(after);
   const nextStatus = normalizeStatusKey(nextStatusRaw);
   if (!nextStatus || prevStatus === nextStatus) {
     return {sent: 0, failed: 0, reason: "status_unchanged"};
   }
 
   const orderId = (event.params && event.params.orderId) || change.after.id || "";
+  const friendlyId = after.displayOrderId || after.id;
   const messageContent = buildOrderStatusNotification(
-      nextStatusRaw, orderId, after.id);
+      nextStatusRaw, orderId, friendlyId);
   if (!messageContent) {
     return {sent: 0, failed: 0, reason: "untracked_status"};
   }
@@ -171,44 +203,31 @@ async function notifyOrderStatusChange(db, event, messaging = null) {
     profileSnap.exists ? profileSnap.data() : null,
   ]);
   if (tokens.length === 0) {
+    if (!messaging) console.info("Order status push skipped", {orderId, stage: messageContent.key, reason: "no_tokens"});
     return {sent: 0, failed: 0, reason: "no_tokens"};
   }
 
+  if (!await claimOrderStatusPush(db, event, orderId, messageContent.key)) {
+    return {sent: 0, failed: 0, reason: "duplicate_event"};
+  }
   const sender = messaging || getMessaging();
   const payload = {
     tokens,
-    notification: {
-      title: messageContent.title,
-      body: messageContent.body,
-    },
-    data: {
+    ...customerAlertPayload(messageContent, {
       type: "order_status",
       orderId: String(orderId),
-      friendlyId: typeof after.id === "string" ? after.id : "",
+      friendlyId: typeof friendlyId === "string" ? friendlyId : "",
       status: nextStatusRaw,
       stage: messageContent.key,
-    },
-    android: {
-      priority: "high",
-      notification: {
-        channelId: "chamae_orders_high",
-        sound: "default",
-      },
-    },
-    apns: {
-      headers: {
-        "apns-priority": "10",
-      },
-      payload: {
-        aps: {
-          sound: "default",
-          contentAvailable: true,
-        },
-      },
-    },
+    }),
   };
 
   const response = await sender.sendEachForMulticast(payload);
+  if (response.successCount > 0 && !messaging) {
+    const messageIds = (response.responses || []).map((item) => item?.messageId).filter(Boolean);
+    console.info("Order status push accepted by FCM", {orderId, stage: messageContent.key,
+      sent: response.successCount, messageIds});
+  }
   if (response.failureCount > 0 && !messaging) {
     const codes = [...new Set((response.responses || [])
         .map((item) => item?.error?.code).filter(Boolean))];
@@ -343,6 +362,7 @@ function createCustomerPushFunctions(db) {
 }
 
 module.exports = {
+  customerAlertPayload,
   normalizeStatusKey,
   buildOrderStatusNotification,
   collectCustomerTokens,

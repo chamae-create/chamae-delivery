@@ -5,11 +5,13 @@ const {
   collectCustomerTokens,
   registerCustomerPushToken,
   notifyOrderStatusChange,
+  customerAlertPayload,
 } = require("../customer-push-notifications");
 
 test("buildOrderStatusNotification maps tracked stages accurately", () => {
   const sep = buildOrderStatusNotification("Em Separação", "abc123456", "#CH-ABC12345");
   assert.equal(sep.key, "separacao");
+  assert.equal(buildOrderStatusNotification("Em preparação", "abc").key, sep.key);
   assert.match(sep.title, /#CH-ABC12345/);
 
   const route = buildOrderStatusNotification("Saiu para Entrega", "abc", "#CH-01");
@@ -34,6 +36,48 @@ test("equivalent delivery labels do not send the same milestone again", async ()
     after: {exists: true, data: () => ({status: "Em Entrega"})},
   }});
   assert.equal(result.reason, "status_unchanged");
+});
+
+test("APNs gets the alert, badge, sound and immediate alert headers", () => {
+  const notification = {title: "Pedido pronto", body: "O pedido saiu para entrega."};
+  assert.deepEqual(customerAlertPayload(notification, {}).apns, {
+    headers: {"apns-priority": "10", "apns-push-type": "alert"},
+    payload: {aps: {alert: notification, sound: "default", badge: 1, "content-available": 1}},
+  });
+});
+
+test("two executions of one Firestore event submit one message using the official order number", async () => {
+  const receipts = new Set();
+  const messages = [];
+  const db = {collection: (name) => ({doc: (id) => ({
+    get: async () => ({exists: true, data: () => ({fcmToken: "ios-fcm-token"})}),
+    create: async (receipt) => {
+      assert.equal(name, "customerOrderStatusPushReceipts");
+      if (receipts.has(id)) throw Object.assign(new Error("Exists"), {code: 6});
+      receipts.add(id);
+      assert.equal(receipt.stage, "separacao");
+    },
+  })})};
+  const event = {id: "event-1", params: {orderId: "order"}, data: {
+    before: {exists: true, data: () => ({orderStatus: "Novo"})},
+    after: {exists: true, data: () => ({orderStatus: "Em preparação", displayOrderId: "V8-0003",
+      id: "#CH-LEGACY", customerUid: "customer"})},
+  }};
+  const messaging = {sendEachForMulticast: async (payload) => {
+    messages.push(payload);
+    return {successCount: 1, failureCount: 0, responses: [{success: true, messageId: "accepted"}]};
+  }};
+  const results = await Promise.all([notifyOrderStatusChange(db, event, messaging),
+    notifyOrderStatusChange(db, event, messaging)]);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0].notification.title, /V8-0003/);
+  assert.equal(results.filter((item) => item.reason === "duplicate_event").length, 1);
+});
+
+test("a preparation alias and stale complimentary status do not advance the real order status", async () => {
+  const before = {exists: true, data: () => ({status: "Em preparação", fulfillmentStatus: "Concluído"})};
+  const after = {exists: true, data: () => ({status: "Em Separação", fulfillmentStatus: "Concluído"})};
+  assert.equal((await notifyOrderStatusChange({}, {data: {before, after}})).reason, "status_unchanged");
 });
 
 test("collectCustomerTokens deduplicates single token and token arrays", () => {
