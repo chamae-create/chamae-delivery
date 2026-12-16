@@ -1,0 +1,269 @@
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      IOS_BUNDLE_ID: br.com.loumak.chamae
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Import Apple distribution certificate
+        shell: bash
+        env:
+          IOS_DISTRIBUTION_CERT_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERT_P12_BASE64 }}
+          IOS_DISTRIBUTION_CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${IOS_DISTRIBUTION_CERT_P12_BASE64:?Configure IOS_DISTRIBUTION_CERT_P12_BASE64}"
+          : "${IOS_DISTRIBUTION_CERT_PASSWORD:?Configure IOS_DISTRIBUTION_CERT_PASSWORD}"
+
+          umask 077
+          signing_dir="$RUNNER_TEMP/testflight-signing"
+          mkdir -p "$signing_dir"
+          keychain="$signing_dir/signing.keychain-db"
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::$password"
+          p12="$signing_dir/distribution.p12"
+          trap 'rm -f "$p12"' EXIT
+          printf '%s' "$IOS_DISTRIBUTION_CERT_P12_BASE64" | base64 -D > "$p12"
+
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$p12" -f pkcs12 -k "$keychain" \
+            -P "$IOS_DISTRIBUTION_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+            -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+
+          fingerprint="$(security find-identity -v -p codesigning "$keychain" \
+            | awk '/"(Apple Distribution|iPhone Distribution):/{print $2}')"
+          if [[ ! "$fingerprint" =~ ^[A-Fa-f0-9]{40}$ ]]; then
+            echo "::error::The keychain must contain one valid Apple distribution identity."
+            exit 1
+          fi
+          printf '%s\n' "$fingerprint" > "$signing_dir/certificate.sha1"
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+
+      - name: Install Xcode project tooling
+        run: gem install xcodeproj --version 1.27.0 --no-document --user-install
+
+      - name: Download provisioning profile and configure signing
+        shell: bash
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          : "${APP_STORE_CONNECT_KEY_ID:?Configure APP_STORE_CONNECT_KEY_ID}"
+          : "${APP_STORE_CONNECT_ISSUER_ID:?Configure APP_STORE_CONNECT_ISSUER_ID}"
+          : "${APP_STORE_CONNECT_PRIVATE_KEY:?Configure APP_STORE_CONNECT_PRIVATE_KEY}"
+
+          ruby <<'RUBY'
+          require "base64"
+          require "cfpropertylist"
+          require "digest"
+          require "fileutils"
+          require "json"
+          require "net/http"
+          require "open3"
+          require "openssl"
+          require "time"
+          require "uri"
+          require "xcodeproj"
+
+          def jwt_segment(value)
+            Base64.urlsafe_encode64(JSON.generate(value), padding: false)
+          end
+
+          def app_store_profiles(token, bundle_id)
+            host = "api.appstoreconnect.apple.com"
+            uri = URI("https://#{host}/v1/profiles")
+            uri.query = URI.encode_www_form(
+              "filter[profileType]" => "IOS_APP_STORE",
+              "filter[profileState]" => "ACTIVE",
+              "include" => "bundleId",
+              "limit" => 200
+            )
+
+            matches = []
+            while uri
+              abort "Unexpected App Store Connect pagination URL." unless
+                uri.scheme == "https" && uri.host == host && uri.port == 443 && !uri.userinfo
+
+              request = Net::HTTP::Get.new(uri)
+              request["Authorization"] = "Bearer #{token}"
+              response = Net::HTTP.start(host, 443, use_ssl: true, open_timeout: 15, read_timeout: 45) do |http|
+                http.request(request)
+              end
+              abort "App Store Connect profiles request returned HTTP #{response.code}." unless
+                response.is_a?(Net::HTTPSuccess)
+
+              page = JSON.parse(response.body)
+              bundle_ids = page.fetch("included", []).filter_map do |bundle|
+                bundle["id"] if bundle["type"] == "bundleIds" &&
+                  bundle.dig("attributes", "identifier") == bundle_id
+              end
+              page.fetch("data").each do |profile|
+                if bundle_ids.include?(profile.dig("relationships", "bundleId", "data", "id"))
+                  matches << profile.fetch("attributes")
+                end
+              end
+              next_page = page.dig("links", "next")
+              uri = URI.join(uri, next_page) if next_page
+              uri = nil unless next_page
+            end
+            matches.sort_by { |profile| Time.iso8601(profile.fetch("expirationDate")) }.reverse
+          end
+
+          key_id = ENV.fetch("APP_STORE_CONNECT_KEY_ID")
+          issuer = ENV.fetch("APP_STORE_CONNECT_ISSUER_ID")
+          abort "Invalid App Store Connect key ID." unless key_id.match?(/\A[A-Z0-9]{10}\z/)
+          pem = ENV.fetch("APP_STORE_CONNECT_PRIVATE_KEY").strip.gsub("\\n", "\n") + "\n"
+          key = OpenSSL::PKey.read(pem)
+          now = Time.now.to_i
+          input = [
+            jwt_segment(alg: "ES256", kid: key_id, typ: "JWT"),
+            jwt_segment(iss: issuer, iat: now, exp: now + 600, aud: "appstoreconnect-v1")
+          ].join(".")
+          der_signature = key.dsa_sign_asn1(Digest::SHA256.digest(input))
+          signature = OpenSSL::ASN1.decode(der_signature).value.map do |component|
+            component.value.to_s(16).rjust(64, "0")
+          end.join
+          token = "#{input}.#{Base64.urlsafe_encode64([signature].pack("H*"), padding: false)}"
+
+          bundle_id = ENV.fetch("IOS_BUNDLE_ID")
+          signing_dir = File.join(ENV.fetch("RUNNER_TEMP"), "testflight-signing")
+          fingerprint = File.read(File.join(signing_dir, "certificate.sha1")).strip
+          candidate = File.join(signing_dir, "candidate.mobileprovision")
+
+          profile_values = nil
+          app_store_profiles(token, bundle_id).each do |attributes|
+            next unless Time.iso8601(attributes.fetch("expirationDate")) > Time.now
+
+            File.binwrite(candidate, Base64.strict_decode64(attributes.fetch("profileContent")))
+            xml, status = Open3.capture2("security", "cms", "-D", "-i", candidate)
+            abort "Could not decode the Apple provisioning profile." unless status.success?
+            values = CFPropertyList.native_types(CFPropertyList::List.new(data: xml).value)
+            team = values.fetch("TeamIdentifier").first
+            entitlements = values.fetch("Entitlements")
+            valid_identity = values.fetch("DeveloperCertificates").any? do |certificate|
+              Digest::SHA1.hexdigest(certificate).casecmp?(fingerprint)
+            end
+            next unless valid_identity && entitlements["get-task-allow"] == false &&
+              entitlements["application-identifier"] == "#{team}.#{bundle_id}"
+
+            profile_values = values
+            break
+          end
+          abort "No active App Store profile for #{bundle_id} matches the distribution certificate." unless profile_values
+
+          team = profile_values.fetch("TeamIdentifier").first
+          uuid = profile_values.fetch("UUID")
+          profile_name = profile_values.fetch("Name")
+          abort "Invalid identifiers in the provisioning profile." unless
+            team.match?(/\A[A-Z0-9]{10}\z/) && uuid.match?(/\A[0-9A-Fa-f-]{36}\z/)
+          %w[Developer/Xcode/UserData MobileDevice].each do |relative_path|
+            directory = File.join(Dir.home, "Library", relative_path, "Provisioning Profiles")
+            FileUtils.mkdir_p(directory)
+            FileUtils.cp(candidate, File.join(directory, "#{uuid}.mobileprovision"))
+          end
+
+          project = Xcodeproj::Project.open("ios/Runner.xcodeproj")
+          runner = project.targets.find { |target| target.name == "Runner" }
+          release = runner&.build_configurations&.find { |configuration| configuration.name == "Release" }
+          abort "Runner Release bundle ID does not match #{bundle_id}." unless
+            release&.build_settings&.fetch("PRODUCT_BUNDLE_IDENTIFIER", nil) == bundle_id
+
+          release.build_settings.merge!(
+            "CODE_SIGN_STYLE" => "Manual",
+            "CODE_SIGN_IDENTITY" => fingerprint,
+            "CODE_SIGN_IDENTITY[sdk=iphoneos*]" => fingerprint,
+            "DEVELOPMENT_TEAM" => team,
+            "PROVISIONING_PROFILE_SPECIFIER" => profile_name
+          )
+          project.save
+
+          export_options = CFPropertyList::List.new
+          export_options.value = CFPropertyList.guess(
+            "destination" => "export",
+            "method" => "app-store-connect",
+            "signingStyle" => "manual",
+            "teamID" => team,
+            "signingCertificate" => fingerprint,
+            "provisioningProfiles" => { bundle_id => uuid },
+            "manageAppVersionAndBuildNumber" => false
+          )
+          export_options.save(File.join(signing_dir, "ExportOptions.plist"), CFPropertyList::List::FORMAT_XML)
+
+          key_dir = File.join(Dir.home, ".appstoreconnect", "private_keys")
+          FileUtils.mkdir_p(key_dir, mode: 0o700)
+          File.open(File.join(key_dir, "AuthKey_#{key_id}.p8"), "w", 0o600) { |file| file.write(pem) }
+          puts "App Store provisioning profile verified for #{bundle_id}."
+          RUBY
+
+      - name: Build release IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter pub get
+          base_build="$(sed -n 's/^version:.*+\([0-9][0-9]*\).*/\1/p' pubspec.yaml)"
+          build_number="$((10#${base_build:-0} + GITHUB_RUN_NUMBER)).$GITHUB_RUN_ATTEMPT"
+          flutter build ipa --release \
+            --build-number="$build_number" \
+            --export-options-plist="$RUNNER_TEMP/testflight-signing/ExportOptions.plist"
+
+      - name: Upload IPA to TestFlight
+        shell: bash
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          ipas=(build/ios/ipa/*.ipa)
+          if [[ "${#ipas[@]}" -ne 1 ]]; then
+            echo "::error::Expected exactly one IPA in build/ios/ipa."
+            exit 1
+          fi
+          xcrun altool --upload-app --type ios -f "${ipas[0]}" \
+            --apiKey "$APP_STORE_CONNECT_KEY_ID" --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
+
+      - name: Remove temporary signing credentials
+        if: always()
+        shell: bash
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+        run: |
+          keychain="$RUNNER_TEMP/testflight-signing/signing.keychain-db"
+          if [[ -f "$keychain" ]]; then
+            security delete-keychain "$keychain"
+          fi
+          if [[ "$APP_STORE_CONNECT_KEY_ID" =~ ^[A-Z0-9]{10}$ ]]; then
+            rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_$APP_STORE_CONNECT_KEY_ID.p8"
+          fi
