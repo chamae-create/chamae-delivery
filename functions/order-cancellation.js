@@ -4,6 +4,7 @@ const {FieldValue} = require("firebase-admin/firestore");
 const {authorize} = require("./courier-assignment");
 const {isCancelled, fail, financialCompensation} = require("./order-cancellation-state");
 const {needsReturnProof, assertReturnProof} = require("./delivery-contingency-state");
+const {storeCancellationInput, prepareStoreCancellation} = require("./store-order-cancellation");
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const state = (order) => ({status: order.status, paymentStatus: order.paymentStatus,
   reservation: order.stockReservationStatus || "pending", processed: order.stockProcessingStatus || "pending"});
@@ -39,7 +40,7 @@ function itemsFor(order, financial) {
 function inventoryState(order) {
   if (order.stockReservationStatus === "reserved" && order.stockProcessed === true) fail("STOCK_STATE_REVIEW_REQUIRED");
   if (order.stockReservationStatus === "reserved") {
-    if (order.stockReservedBy !== "firestore_order_trigger") fail("STOCK_MODEL_UNVERIFIED");
+    if (!["firestore_order_trigger", "operator_retry"].includes(order.stockReservedBy)) fail("STOCK_MODEL_UNVERIFIED");
     return "reserved";
   }
   if (order.stockReservationStatus === "finalized" || order.stockProcessingStatus === "processed") {
@@ -105,14 +106,19 @@ async function compensate(db, command, operation, helpers) {
       throw new HttpsError("permission-denied", "Requer superadmin.");
     }
     if (!["Novo", "Aguardando pagamento", "Em Separação", "Saiu para Entrega", "Concluído",
-      "Revisão financeira", "Revisão de estoque"]
+      "Revisão financeira", "Revisão de estoque", "Erro de estoque", "Em Entrega", "Em preparação"]
         .includes(order.status) && !(operation === "restock" && isCancelled(order))) {
       fail("ORDER_STATE_REVIEW_REQUIRED");
     }
-    const inventory = inventoryState(order);
+    const unreservedFailure = command.storeCancellation &&
+      ["error", "requires_review"].includes(order.stockReservationStatus) &&
+      !order.stockReservedAt && !order.stockProcessed && !order.stockFinalized &&
+      !["processed", "requires_review"].includes(order.stockProcessingStatus);
+    const inventory = unreservedFailure ? "pending" : inventoryState(order);
+    const deliveryOrder = order.status === "Em Entrega" ? {...order, status: "Saiu para Entrega"} : order;
     if (operation === "restock" || operation === "cancel" &&
-        inventory === "reserved" && needsReturnProof(order)) {
-      assertReturnProof(order, physicalReturn.exists ? physicalReturn.data() : null);
+        inventory === "reserved" && needsReturnProof(deliveryOrder)) {
+      assertReturnProof(deliveryOrder, physicalReturn.exists ? physicalReturn.data() : null);
     }
     if ((inventory === "reserved" || inventory === "committed" || order.paymentStatus === "Pago") && !financial) {
       fail("OFFICIAL_FINANCIAL_REQUIRED");
@@ -136,6 +142,7 @@ async function compensate(db, command, operation, helpers) {
           !Number.isSafeInteger(product.stock + item.quantity))) fail("RESTOCK_PRODUCT_REVIEW_REQUIRED");
       products.push({...item, ref: productRef, product});
     }
+    const store = command.storeCancellation ? await prepareStoreCancellation(tx, db, ref, order, command) : null;
     const stamp = FieldValue.serverTimestamp();
     let stockAction = "none";
     if (operation === "cancel" && inventory === "reserved") {
@@ -155,6 +162,7 @@ async function compensate(db, command, operation, helpers) {
     }
     tx.update(ref, {status: next, ...(operation === "cancel" ? {cancellationStatus: "cancelled", cancelledAt: stamp} :
       {returnStatus: "restocked", returnedAt: stamp}),
+    ...(store?.fields || {}),
     compensationStatus: compensation.refundStatus === "not_required" && inventory !== "committed" ?
       "not_required" : "required",
     ...(command.provider ? {mercadoPagoStatus: command.provider.status,
@@ -168,6 +176,7 @@ async function compensate(db, command, operation, helpers) {
       physicalReturnRevision: physicalReturn.exists ? physicalReturn.data().revision : null,
       createdAt: stamp});
     tx.set(receiptRef, {orderId, operation, fingerprint, createdAt: stamp});
+    store?.write(stamp);
     return {orderId, operation, replayed: false};
   });
 }
@@ -176,6 +185,8 @@ function createOrderCancellation(db, helpers) {
   const options = {region: "southamerica-east1", maxInstances: 5};
   return {
     chamaeCancelarPedido: onCall(options, (request) => compensate(db, input(request, "cancel"), "cancel", helpers)),
+    chamaeCancelarPedidoLoja: onCall(options, (request) =>
+      compensate(db, storeCancellationInput(request), "cancel", helpers)),
     chamaeAutorizarDevolucaoPedido: onCall(options, (request) =>
       compensate(db, input(request, "restock"), "restock", helpers)),
   };

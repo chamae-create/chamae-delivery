@@ -211,14 +211,17 @@ async function notifyOrderStatusChange(db, event, messaging = null) {
     return {sent: 0, failed: 0, reason: "duplicate_event"};
   }
   const sender = messaging || getMessaging();
+  const cancellationReason = messageContent.key === "cancelado" && typeof after.cancelReasonText === "string" ?
+    after.cancelReasonText.trim().slice(0, 500) : "";
   const payload = {
     tokens,
-    ...customerAlertPayload(messageContent, {
+    ...customerAlertPayload(cancellationReason ? {...messageContent, body: cancellationReason} : messageContent, {
       type: "order_status",
       orderId: String(orderId),
       friendlyId: typeof friendlyId === "string" ? friendlyId : "",
       status: nextStatusRaw,
       stage: messageContent.key,
+      ...(cancellationReason ? {cancelReasonText: cancellationReason} : {}),
     }),
   };
 
