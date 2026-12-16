@@ -1,3 +1,4 @@
+const {recordedCashConsent} = require("./cash-order-compat");
 const {createHash} = require("node:crypto");
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const {FieldValue} = require("firebase-admin/firestore");
@@ -64,7 +65,11 @@ async function prepareCustomerEligibility(tx, db, order) {
   const policyDoc = await tx.get(db.collection("customerPolicies").doc("current"));
   const profileDoc = await tx.get(db.collection("customerProfiles").doc(order.customerUid));
   const policy = validPolicy(policyDoc.data());
-  if (!profileCurrent(profileDoc.data(), policy)) {
+  let profile = profileDoc.data();
+  if (!profileCurrent(profile, policy)) {
+    profile = await recordedCashConsent(tx, db, order, profile, policy, profileCurrent);
+  }
+  if (!profileCurrent(profile, policy)) {
     throw new HttpsError("failed-precondition", "Confira os documentos atualizados antes de comprar.");
   }
   if (!["BR", "PY"].includes(order.deliveryAddress?.countryCode)) {
@@ -72,7 +77,7 @@ async function prepareCustomerEligibility(tx, db, order) {
   }
   assertDestinationOperation(order.deliveryAddress.countryCode);
   const ageProof = await tx.get(db.collection("customerAgeVerifications").doc(order.customerUid));
-  return {policy, profile: profileDoc.data(), ageProof: ageProof.data(), uid: order.customerUid, country: order.deliveryAddress.countryCode,
+  return {policy, profile, ageProof: ageProof.data(), uid: order.customerUid, country: order.deliveryAddress.countryCode,
     documentRequiredAtDelivery: false};
 }
 function externalAgeKycRequired() {

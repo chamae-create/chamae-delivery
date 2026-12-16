@@ -1,3 +1,4 @@
+const {isCashOrder, assertCashOrderTotal} = require("./cash-order-compat");
 const {launchAmounts, assertLaunchDeclaration} = require("./launch-financial-policy");
 const {prepareDelivery} = require("./delivery-service");
 const {prepareOrderAcceptance, assertStoreOpen, syncCustomerActiveOrder} = require("./order-acceptance");
@@ -135,7 +136,7 @@ function conferirItensFinanceiros(pedido, dados) {
  * @param {Object} pedido Pedido atual.
  * @return {Promise<Object>} Financeiro e referência para persistência.
  */
-async function prepararFinanceiroPedido(transaction, orderRef, pedido) {
+async function prepararFinanceiroPedido(transaction, orderRef, pedido, cashReceivedAt = null) {
   try {
     assertPurchasable(pedido);
   } catch (error) {
@@ -186,7 +187,7 @@ async function prepararFinanceiroPedido(transaction, orderRef, pedido) {
 
   let delivery;
   try {
-    delivery = await prepareDelivery(transaction, db, orderRef, pedido);
+    delivery = await prepareDelivery(transaction, db, orderRef, pedido, cashReceivedAt);
   } catch (error) {
     throw erroFinanceiro(error.code || error.message || "DELIVERY_UNAVAILABLE");
   }
@@ -234,7 +235,8 @@ async function prepararFinanceiroPedido(transaction, orderRef, pedido) {
   let launch;
   try {
     launch = launchAmounts(subtotalCentavos, delivery.feeCents);
-    assertLaunchDeclaration(pedido, launch);
+    if (isCashOrder(pedido)) assertCashOrderTotal(pedido, launch);
+    else assertLaunchDeclaration(pedido, launch);
   } catch (error) {
     throw erroFinanceiro(error.message);
   }
@@ -283,7 +285,7 @@ async function prepararFinanceiroPedido(transaction, orderRef, pedido) {
     version: 1,
     createdAt: FieldValue.serverTimestamp(),
   };
-  return {ref, dados, novo: true, quoteRef: delivery.quoteRef};
+  return {ref, dados, novo: true, quoteRef: delivery.quoteRef, quoteToCreate: delivery.quoteToCreate};
 }
 
 /**
@@ -2917,7 +2919,7 @@ async function reservarPagamentoEntrega(transaction, orderRef, orderId, metodo, 
   }
 
   const financeiro = await prepararFinanceiroPedido(
-      transaction, orderRef, pedido,
+      transaction, orderRef, pedido, atual.createTime,
   );
   validarPagamentoEntrega(pedido, financeiro.dados);
 
@@ -2925,8 +2927,11 @@ async function reservarPagamentoEntrega(transaction, orderRef, orderId, metodo, 
     if (financeiro.novo) {
       transaction.set(financeiro.ref, financeiro.dados);
       if (financeiro.quoteRef) {
-        transaction.update(financeiro.quoteRef,
-            {orderId: financeiro.ref.id});
+        if (financeiro.quoteToCreate) {
+          transaction.create(financeiro.quoteRef, {...financeiro.quoteToCreate, orderId});
+        } else {
+          transaction.update(financeiro.quoteRef, {orderId});
+        }
       }
     }
     if (pedido.financialValidationStatus !== "validated") {
@@ -2992,8 +2997,11 @@ async function reservarPagamentoEntrega(transaction, orderRef, orderId, metodo, 
   if (financeiro.novo) {
     transaction.set(financeiro.ref, financeiro.dados);
     if (financeiro.quoteRef) {
-      transaction.update(financeiro.quoteRef,
-          {orderId: financeiro.ref.id});
+      if (financeiro.quoteToCreate) {
+        transaction.create(financeiro.quoteRef, {...financeiro.quoteToCreate, orderId});
+      } else {
+        transaction.update(financeiro.quoteRef, {orderId});
+      }
     }
   }
 
@@ -3010,6 +3018,7 @@ async function reservarPagamentoEntrega(transaction, orderRef, orderId, metodo, 
 
   transaction.update(orderRef, {
     ...camposFinanceirosPedido(pedido, financeiro.dados),
+    ...(financeiro.quoteRef ? {deliveryQuoteId: financeiro.quoteRef.id} : {}),
     stockReservationRequired: true,
     stockReservationStatus: "reserved",
     stockReservationError: null,

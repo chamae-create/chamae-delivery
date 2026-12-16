@@ -1,3 +1,5 @@
+const {recalculateCashDelivery} = require("./cash-delivery-requote");
+const {isCashOrder, findCashQuote} = require("./cash-order-compat");
 /* Route pricing: atomic explicit publication and server-only routing. */
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const {defineString} = require("firebase-functions/params");
@@ -214,27 +216,33 @@ async function quoteDelivery(db, request, provider = new RoutingProvider(), coun
     routingProvider: quote.provider, quotedAtMs: quote.createdAtMs, expiresAtMs: quote.expiresAtMs};
 }
 
-async function prepareDelivery(tx, db, orderRef, order) {
+async function prepareDelivery(tx, db, orderRef, order, cashReceivedAt = null) {
   const configDoc = await tx.get(db.collection("deliveryConfiguration").doc("current"));
   const config = configDoc.exists ? configDoc.data() : null;
   requireRouteConfiguration(config);
+  const active = await tx.get(db.collection("deliveryPricingVersions").doc(config.activeVersion));
+  const table = activeTable(config, active);
+  const acceptQuote = (quote, snapshot, ref) => {
+    // Revalidate the private server quote against the active published table.
+    // A changed table/origin requires a fresh route; client prices/distances never count.
+    const appliedBand = bandForDistance(table, quote.distanceMeters);
+    const feeCents = appliedBand.priceCents;
+    if (quote.version !== config.activeVersion || feeCents !== quote.feeCents ||
+        quote.origin.latitude !== table.origin?.latitude || quote.origin.longitude !== table.origin?.longitude) {
+      throw new Error("DELIVERY_QUOTE_REFRESH_REQUIRED");
+    }
+    return {feeCents, snapshot: {...snapshot, appliedBand}, quoteRef: ref};
+  };
+  if (cashReceivedAt && isCashOrder(order)) {
+    return findCashQuote(tx, db, orderRef, order, cashReceivedAt, acceptQuote,
+        () => recalculateCashDelivery(tx, db, orderRef, order, config, table, acceptQuote));
+  }
   if (!/^[a-f0-9]{64}$/.test(order.deliveryQuoteId || "")) {
     throw new Error("DELIVERY_QUOTE_REQUIRED");
   }
   const ref = db.collection("deliveryQuotes").doc(order.deliveryQuoteId);
   const quote = (await tx.get(ref)).data();
-  const snapshot = validateQuote(quote, order, orderRef.id);
-  const active = await tx.get(db.collection("deliveryPricingVersions").doc(config.activeVersion));
-  const table = activeTable(config, active);
-  // Revalidate the private server quote against the active published table.
-  // A changed table/origin requires a fresh route; client prices/distances never count.
-  const appliedBand = bandForDistance(table, quote.distanceMeters);
-  const feeCents = appliedBand.priceCents;
-  if (quote.version !== config.activeVersion || feeCents !== quote.feeCents ||
-      quote.origin.latitude !== table.origin?.latitude || quote.origin.longitude !== table.origin?.longitude) {
-    throw new Error("DELIVERY_QUOTE_REFRESH_REQUIRED");
-  }
-  return {feeCents, snapshot: {...snapshot, appliedBand}, quoteRef: ref};
+  return acceptQuote(quote, validateQuote(quote, order, orderRef.id), ref);
 }
 
 function createDeliveryFunctions(db) {
