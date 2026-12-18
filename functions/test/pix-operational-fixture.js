@@ -9,7 +9,7 @@ const {getFirestore, connectFirestoreEmulator, doc, setDoc, serverTimestamp, ter
 const {loadBackend} = require("./backend-fixture");
 const {deliveryFixture} = require("./delivery-fixture");
 const {customerPolicyFixture} = require("./customer-policy-fixture");
-const {acceptDocuments} = require("../customer-onboarding");
+const {acceptDocuments, policyFingerprint} = require("../customer-onboarding");
 const {changeCourier} = require("../courier-assignment");
 function emulatorAddress(key) {
   const value = process.env[key] || "";
@@ -48,22 +48,26 @@ async function createPaidPixOrder({db, customerUid, courierUid, operatorUid = "p
     const login = await signInWithEmailAndPassword(auth, customerEmail, customerPassword);
     assert.equal(login.user.uid, customerUid);
     const token = await adminAuth().verifyIdToken(await login.user.getIdToken(true));
-    const policy = customerPolicyFixture(); await db.doc("customerPolicies/current").set(policy);
-    await acceptDocuments(db, {auth: {uid: customerUid, token}, data: {birthDate: "2000-01-01",
+    const policy = customerPolicyFixture();
+    policy.minimumAgeByCountry = {BR: 18, PY: 20};
+    policy.contentHash = policyFingerprint(policy);
+    await db.doc("customerPolicies/current").set(policy);
+    await acceptDocuments(db, {auth: {uid: customerUid, token}, data: {navigationAgeDeclaration: {countryCode: "BR", minimumAge: 18, declared: true},
       termsVersion: policy.termsVersion, privacyVersion: policy.privacyVersion, alcoholVersion: policy.alcoholVersion,
       policyRevision: policy.revision, policyHash: policy.contentHash, acceptTerms: true,
       acknowledgePrivacy: true, acknowledgeAlcohol: true}});
     const quote = deliveryFixture({uid: customerUid, quoteId: createHash("sha256").update(orderId).digest("hex")});
     for (const [path, value] of quote.documents) await db.doc(path).set(value);
     const productId = orderId + "-product";
-    await db.doc("products/" + productId).set({name: "TEST FIXTURE", category: "Gelo", priceBRL: 20,
+    await db.doc("products/" + productId).set({name: "TEST FIXTURE", category: "Snacks & Doces", priceBRL: 20,
       isActive: true, stock: 20, reservedStock: 0, salesCount: 0});
     // False only suppresses automatic delivery of the onCreate event in the separate Functions test process.
     // The real auto-PIX handler is invoked below after the test scheduler activates the request.
     await setDoc(doc(sdk, "orders", orderId), {id: "#" + orderId, customerUid, customerName: "Cliente Ficticio PIX",
       customerFlowVersion: 2, deliveryQuoteId: quote.quoteId, deliveryAddress: quote.destination,
       address: "Rua Ficticia 123", itemsList: [{id: productId, quantity: 3, price: 0.01}],
-      totalBRL: 1, paymentMethod: "PIX", paymentStatus: "Aguardando confirmação", pixRequested: false,
+      itemsTotal: 60, deliveryFee: 10, customerFee: 0, merchantFee: 0,
+      merchantNet: 60, platformFee: 0, totalBRL: 70, paymentMethod: "PIX", paymentStatus: "Aguardando confirmação", pixRequested: false,
       status: "Aguardando pagamento", courierPaid: false, createdAt: serverTimestamp()});
     const ref = db.doc("orders/" + orderId); await ref.update({pixRequested: true});
     const backend = loadBackend(db);
@@ -87,7 +91,8 @@ async function createPaidPixOrder({db, customerUid, courierUid, operatorUid = "p
     await backend.functions.chamaeCriarPixAutomatico({params: {orderId}, data: await ref.get()});
     const issued = (await ref.get()).data(); const amounts = (await db.doc("orderFinancials/" + orderId).get()).data();
     assert.equal(issued.mercadoPagoOrderId, providerId);
-    assert.equal(issued.totalBRL, 70.60); assert.equal(amounts.totalBRL, 70.60);
+    assert.equal(issued.totalBRL, 70); assert.equal(amounts.totalBRL, 70);
+    for (const field of ["customerFee", "merchantFee", "platformFee"]) assert.equal(amounts[field], 0);
     assert.equal(issued.paymentStatus, "Aguardando confirmação");
     const assign = () => changeCourier(db, {auth: {uid: operatorUid, token: {roles: ["superadmin"]}},
       data: {orderId, courierUid, requestId: orderId + "-before-payment-assignment",

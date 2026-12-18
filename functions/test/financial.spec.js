@@ -3,12 +3,15 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const {test} = require("node:test");
+const {FieldValue} = require("firebase-admin/firestore");
+const NumericIncrementTransform = FieldValue.increment(0).constructor;
 const {customerPolicyFixture, customerProfileFixture} =
     require("./customer-policy-fixture");
 const {policyFingerprint} = require("../customer-onboarding");
 const {deliveryFixture} = require("./delivery-fixture");
 const {useOpenClock, countryEvidence} = require("./operational-fixture");
 const {serverClock} = require("../order-acceptance");
+const {acceptedStockFixture} = require("./grancheff-freshness-fixture");
 useOpenClock();
 
 const source = fs.readFileSync(path.join(__dirname, "../index.js"), "utf8");
@@ -46,30 +49,42 @@ const fixture = (overrides = {}, product = {}, options = {}) => {
   const responses = [];
   let retry = options.retry;
   const snapshot = (ref) => ({
-    exists: docs.has(ref.path), ref,
+    exists: docs.has(ref.path), ref, id: ref.id,
     data: () => clone(docs.get(ref.path)),
   });
   const apply = (ref, fields) => {
     const target = docs.get(ref.path);
     assert.ok(target, "update requires an existing document");
     for (const [key, value] of Object.entries(fields)) {
-      target[key] = value && typeof value === "object" && "increment" in value ?
-        (target[key] || 0) + value.increment : value;
+      target[key] = value instanceof NumericIncrementTransform ?
+        (typeof target[key] === "number" ? target[key] : 0) + value.operand : value;
     }
   };
-  const db = {
-    collection: (name) => ({doc: (id) => {
+  const collection = name => ({doc: (id) => {
       const ref = reference(`${name}/${id}`);
       ref.get = async () => snapshot(ref);
       ref.update = async (fields) => apply(ref, fields);
+      ref.collection = child => collection(`${ref.path}/${child}`);
       return ref;
-    }}),
+    }, where: (field, op, value) => ({
+      query: {name, field, op, value}, limit(maximum) {return {...this, maximum};},
+    })});
+  const db = {
+    projectId: "demo-chamae-maximo", collection,
     runTransaction: async (callback) => {
       const run = async () => {
         const writes = [];
         await callback({
           get: async (ref) => {
             assert.equal(writes.length, 0, "reads must precede writes");
+            if (ref.query) {
+              const rows = [...docs].filter(([key, data]) =>
+                key.startsWith(ref.query.name + "/") &&
+                key.split("/").length === ref.query.name.split("/").length + 1 &&
+                data[ref.query.field] === ref.query.value)
+                  .slice(0, ref.maximum).map(([key]) => snapshot(reference(key)));
+              return {size: rows.length, empty: rows.length === 0, docs: rows};
+            }
             return snapshot(ref);
           },
           update: (ref, fields) => writes.push(["update", ref, fields]),
@@ -91,6 +106,7 @@ const fixture = (overrides = {}, product = {}, options = {}) => {
     },
   };
   const context = {
+    process: Object.freeze({env: Object.freeze({GCLOUD_PROJECT: "demo-chamae-maximo"})}),
     exports: {}, Buffer, AbortSignal,
     console: {log: () => {}, warn: () => {}, error: () => {}},
     fetch: async (url, init) => {
@@ -114,9 +130,12 @@ const fixture = (overrides = {}, product = {}, options = {}) => {
       switch (name) {
         case "node:crypto": return require(name);
         case "./launch-financial-policy": return require("../launch-financial-policy");
+        case "./cash-order-compat": return require("../cash-order-compat");
         case "./delivery-service": return require("../delivery-service");
         case "./order-acceptance": return require("../order-acceptance");
         case "./order-cancellation-state": return require("../order-cancellation-state");
+        case "./erp-checkout": return require("../erp-checkout");
+        case "./erp-functions": return require("../erp-functions");
         case "./order-cancellation": return require("../order-cancellation");
         case "./delivery-contingency": return require("../delivery-contingency");
         case "./delivery-contingency-state": return require("../delivery-contingency-state");
@@ -125,6 +144,7 @@ const fixture = (overrides = {}, product = {}, options = {}) => {
         case "./customer-account": return require("../customer-account");
         case "./catalog-commercial-policy":
           return require("../catalog-commercial-policy");
+        case "./catalog-presentation": return require("../catalog-presentation");
         case "./courier-deliveries": return require("../courier-deliveries");
         case "./courier-pickup": return require("../courier-pickup");
         case "./operational-order-id": return require("../operational-order-id");
@@ -139,10 +159,13 @@ const fixture = (overrides = {}, product = {}, options = {}) => {
         case "./courier-photo": return require("../courier-photo");
         case "./courier-assignment": return require("../courier-assignment");
         case "./order-operations": return require("../order-operations");
+        case "./order-reservation-retry": return require("../order-reservation-retry");
+        case "./attendant-accounts": return require("../attendant-accounts");
         case "./order-chat": return require("../order-chat");
         case "./order-printing": return require("../order-printing");
+        case "./pix-lifecycle": return require("../pix-lifecycle");
         case "firebase-functions/v2/https":
-          return {onRequest: (_, handler) => handler, HttpsError: class extends Error {}};
+          return {onCall: (_, handler) => handler, onRequest: (_, handler) => handler, HttpsError: class extends Error {}};
         case "firebase-functions/v2/firestore":
           return {
             onDocumentCreated: (_, handler) => handler,
@@ -163,7 +186,7 @@ const fixture = (overrides = {}, product = {}, options = {}) => {
           getFirestore: () => db,
           FieldValue: {
             serverTimestamp: () => "server-timestamp",
-            increment: (value) => ({increment: value}),
+            increment: FieldValue.increment,
           },
         };
         default:
@@ -218,6 +241,127 @@ const assertFinancial = (data) => {
     merchantNet: 60, platformFee: 0, totalBRL: 70.00,
   })) assert.equal(data[key], expected, key);
 };
+
+for (const flow of ["auto", "manual", "reserve"]) {
+  for (const mode of ["fresh", "stale", "offline", "unsigned", "out-of-order"]) {
+    test(`${flow}: authoritative GranCheff evidence ${mode} before new effects`, async () => {
+      const f = fixture(flow === "reserve" ?
+        {paymentMethod: "Dinheiro", pixRequested: false} : {}, {PRO_CODIGO: 123});
+      const proof = acceptedStockFixture(mode === "stale" ? serverClock.now() - 30001 : serverClock.now());
+      if (mode === "unsigned") delete proof.cursor.acceptance;
+      if (mode === "out-of-order") proof.receipt.ack.sequence++;
+      if (mode !== "offline") {
+        f.docs.set(`grancheffStockObservations/${proof.key}`, proof.cursor);
+        f.docs.set(`grancheffStockObservations/${proof.key}/receipts/1`, proof.receipt);
+      }
+      const product = clone(f.docs.get("products/p1"));
+      await f.invoke(flow);
+      const reason = {fresh: "GRANCHEFF_COMMERCIAL_RELEASE_PENDING",
+        stale: "GRANCHEFF_STOCK_STALE", offline: "GRANCHEFF_OBSERVATION_MISSING",
+        unsigned: "GRANCHEFF_PROVENANCE_UNVERIFIED", "out-of-order": "GRANCHEFF_RECEIPT_CONFLICT"}[mode];
+      assert.equal(flow === "manual" ? f.responses[0].body.erro :
+        f.docs.get("orders/o1").financialValidationError, reason);
+      assert.equal(f.requests.length, 0);
+      assert.equal(f.docs.has("orderFinancials/o1"), false);
+      assert.deepEqual(f.docs.get("products/p1"), product);
+    });
+  }
+}
+
+test("paid PIX and repeated webhook remain unchanged after GranCheff becomes stale", async () => {
+  const f = fixture(); await f.invoke("auto"); await f.invoke("webhook");
+  f.docs.get("products/p1").PRO_CODIGO = 123;
+  const paid = clone(f.docs.get("orders/o1"));
+  const financial = clone(f.docs.get("orderFinancials/o1"));
+  const stock = clone(f.docs.get("products/p1"));
+  await f.invoke("auto"); await f.invoke("webhook");
+  assert.deepEqual(clone(f.docs.get("orders/o1")), paid);
+  assert.deepEqual(clone(f.docs.get("orderFinancials/o1")), financial);
+  assert.deepEqual(clone(f.docs.get("products/p1")), stock);
+});
+
+// A frozen amount is historical evidence, not permission to sell the SKU again.
+for (const flow of ["auto", "manual", "reserve"]) {
+  for (const version of [1, 2]) {
+    for (const [patch, reason] of [
+      [{PRO_CODIGO: 123}, "GRANCHEFF_OBSERVATION_MISSING"],
+      [{isActive: false}, "PRODUTO_INATIVO"],
+      [{commercialBlocked: true}, "PRODUTO_BLOQUEADO_COMERCIALMENTE"],
+      [{category: "Head Shop"}, "PRODUTO_BLOQUEADO_COMERCIALMENTE"],
+      [{category: null}, "PRODUTO_BLOQUEADO_COMERCIALMENTE"],
+      [null, "PRODUTO_NAO_ENCONTRADO"],
+    ]) {
+      test(`${flow} v${version}: frozen finance rechecks ${reason} ` +
+          JSON.stringify(patch), async () => {
+        const policy = customerPolicyFixture();
+        policy.minimumAgeByCountry = {BR: 18, PY: 20};
+        policy.contentHash = policyFingerprint(policy);
+        const overrides = {customerFlowVersion: version,
+          ...(flow === "reserve" ?
+            {paymentMethod: "Dinheiro", pixRequested: false} : {})};
+        const prepare = (product, financial) => {
+          const f = fixture(overrides, product, {financial});
+          f.docs.set("customerPolicies/current", policy);
+          f.docs.set("customerProfiles/buyer",
+              customerProfileFixture(policy, "TEST-TIMESTAMP"));
+          return f;
+        };
+        const first = prepare({});
+        await first.invoke(flow);
+        const frozen = clone(first.docs.get("orderFinancials/o1"));
+        assert.ok(frozen);
+        const retry = prepare(patch || {}, frozen);
+        if (patch === null) retry.docs.delete("products/p1");
+        const products = clone(retry.docs.get("products/p1"));
+        await retry.invoke(flow);
+        assert.equal(retry.requests.length, 0);
+        if (flow === "manual") {
+          assert.equal(retry.responses[0].status, 400);
+          assert.equal(retry.responses[0].body.erro, reason);
+        } else {
+          assert.equal(retry.docs.get("orders/o1").financialValidationError,
+              reason);
+        }
+        assert.deepEqual(retry.docs.get("products/p1"), products);
+        assert.deepEqual(retry.docs.get("orderFinancials/o1"), frozen);
+      });
+    }
+  }
+  test(`${flow}: frozen finance keeps price despite current price change`,
+      async () => {
+        const overrides = flow === "reserve" ?
+          {paymentMethod: "Dinheiro", pixRequested: false} : {};
+        const first = fixture(overrides);
+        await first.invoke(flow);
+        const frozen = clone(first.docs.get("orderFinancials/o1"));
+        assert.ok(frozen);
+        const retry = fixture(overrides, {priceBRL: 25}, {financial: frozen});
+        await retry.invoke(flow);
+        assert.deepEqual(retry.docs.get("orderFinancials/o1"), frozen);
+        assertFinancial(retry.docs.get("orders/o1"));
+        assert.equal(retry.docs.get("products/p1").reservedStock,
+            flow === "reserve" ? 3 : 0);
+        assert.equal(retry.requests.length, flow === "reserve" ? 0 : 1);
+      });
+  test(`${flow}: transaction retry rechecks newly integrated frozen SKU`,
+      async () => {
+        const overrides = flow === "reserve" ?
+          {paymentMethod: "Dinheiro", pixRequested: false} : {};
+        const first = fixture(overrides);
+        await first.invoke(flow);
+        const frozen = clone(first.docs.get("orderFinancials/o1"));
+        assert.ok(frozen);
+        const retry = fixture(overrides, {}, {financial: frozen,
+          retry: (docs) => {
+            docs.get("products/p1").PRO_CODIGO = 123;
+          }});
+        await retry.invoke(flow);
+        assert.equal(retry.requests.length, 0);
+        assert.equal(retry.docs.get("products/p1").reservedStock, 0);
+        assert.equal(retry.docs.get("products/p1").stock, 20);
+        assert.deepEqual(retry.docs.get("orderFinancials/o1"), frozen);
+      });
+}
 
 test("new flow checks consent before finance/PIX", async () => {
   const policy = customerPolicyFixture();

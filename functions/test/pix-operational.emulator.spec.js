@@ -46,7 +46,7 @@ test("PIX SDK customer -> real validator/HMAC/payment -> assignment -> Moto back
   const proof = await createPaidPixOrder({db, customerUid, courierUid, operatorUid, orderId,
     customerEmail: customerUid + "@pix.invalid", customerPassword: "Pix-Test-Only-928!"});
   assert.equal(proof.blockedAssignmentBeforePayment, true); assert.equal(proof.providerSandbox, false);
-  assert.equal(proof.provider, "MOCK_IN_TEST_ONLY"); assert.equal(proof.amounts.totalBRL, 70.60);
+  assert.equal(proof.provider, "MOCK_IN_TEST_ONLY"); assert.equal(proof.amounts.totalBRL, 70);
   await changeCourier(db, {auth: admin, data: {orderId, courierUid, requestId: prefix + "-assignment-paid",
     contingencyReason: "TEST ONLY PAID ORDER ASSIGNMENT", confirmation: "CONFIRMAR " + orderId}});
   const data = await event(); const before = (await db.doc("orderFinancials/" + orderId).get()).data();
@@ -140,7 +140,10 @@ test("contingency is revisioned/idempotent; SDK Rules protect incidents and fina
   const {getFirestore: sdkDb, connectFirestoreEmulator, doc, getDoc, updateDoc, terminate} =
     require("firebase/firestore");
   const backend = loadBackend(db).functions;
-  await backend.chamaeIniciarSeparacao({auth: admin, data: {orderId, requestId: prefix + "-separate"}});
+  if ((await db.doc("orders/" + orderId).get()).data().status === "Novo") {
+    await backend.chamaeIniciarSeparacao({auth: admin, data: {orderId, requestId: prefix + "-separate"}});
+  }
+  assert.equal((await db.doc("orders/" + orderId).get()).data().status, "Em Separação");
   const financial = (await db.doc("orderFinancials/" + orderId).get()).data();
   const stock = (await db.doc("products/" + orderId + "-product").get()).data();
   const callable = createDeliveryContingency(db).chamaeRegistrarContingenciaEntrega;

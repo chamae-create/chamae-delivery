@@ -3,12 +3,14 @@
   "description": "Cloud Functions for Firebase",
   "scripts": {
     "lint": "eslint .",
-    "test": "node --test test/courier-pickup.spec.js test/courier-approval.spec.js test/courier-policy.spec.js test/financial.spec.js test/courier-deliveries.spec.js test/courier-assignment.spec.js test/order-operations.spec.js test/delivery-contracts.spec.js test/customer-onboarding.spec.js test/delivery-official.spec.js test/order-acceptance.spec.js test/order-cancellation.spec.js test/delivery-contingency.spec.js test/customer-account.spec.js test/customer-provider-revocation.spec.js test/master-v02.spec.js test/courier-account.spec.js test/courier-integration.spec.js test/launch-financial-policy.spec.js test/sprint100-checkout.spec.js test/customer-push-notifications.spec.js test/wave1-contracts.spec.js",
+    "test": "node --test test/courier-route-failure.spec.js test/courier-pickup.spec.js test/courier-approval.spec.js test/courier-policy.spec.js test/financial.spec.js test/courier-deliveries.spec.js test/courier-assignment.spec.js test/order-operations.spec.js test/delivery-contracts.spec.js test/customer-onboarding.spec.js test/delivery-official.spec.js test/order-acceptance.spec.js test/order-cancellation.spec.js test/delivery-contingency.spec.js test/customer-account.spec.js test/customer-provider-revocation.spec.js test/master-v02.spec.js test/courier-account.spec.js test/courier-integration.spec.js test/launch-financial-policy.spec.js test/sprint100-checkout.spec.js test/customer-push-notifications.spec.js test/wave1-contracts.spec.js test/grancheff-stock-freshness.spec.js test/pix-lifecycle.spec.js test/courier-auto-dispatch.spec.js",
     "test:courier-integration": "node --test test/courier-integration.spec.js",
     "test:courier-integration:emulator": "node --test --test-concurrency=1 test/courier-integration.emulator.spec.js",
     "test:courier-account": "node --test test/courier-account.spec.js",
     "test:courier-account:emulator": "node --test --test-concurrency=1 test/courier-account.emulator.spec.js",
     "test:privacy": "node --test test/customer-account.spec.js test/customer-provider-revocation.spec.js",
+    "test:stock-freshness": "node --test test/grancheff-stock-freshness.spec.js",
+    "test:stock-freshness:emulator": "node --test --test-concurrency=1 test/grancheff-stock-freshness.emulator.spec.js",
     "test:privacy:emulator": "node --test --test-concurrency=1 test/customer-account.emulator.spec.js test/customer-privacy.emulator.spec.js",
     "test:contingency:emulator": "node --test --test-concurrency=1 test/delivery-contingency.emulator.spec.js",
     "test:cancellation:emulator": "node --test --test-concurrency=1 test/order-cancellation.emulator.spec.js",
@@ -30,8 +32,8 @@
   "dependencies": {
     "firebase-admin": "^13.6.0",
     "firebase-functions": "^7.0.0",
-    "mercadopago": "^3.6.1",
-    "google-auth-library": "10.9.1"
+    "google-auth-library": "10.9.1",
+    "mercadopago": "^3.6.1"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^6.0.0",
@@ -40,5 +42,8 @@
     "firebase": "^13.0.0",
     "firebase-functions-test": "^3.4.1"
   },
-  "private": true
+  "private": true,
+  "optionalDependencies": {
+    "oracledb": "6.10.0"
+  }
 }

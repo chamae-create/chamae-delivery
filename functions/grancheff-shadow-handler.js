@@ -1,8 +1,8 @@
 "use strict";
-// Authenticated adapter around the ORIGINAL receiver. No export in index.js,
-// no HTTP server started, and the original emulator-only guard is retained.
+// Shared authentication around the ORIGINAL receiver. No export in index.js.
 const {OAuth2Client} = require("google-auth-library");
 const {receiveObservation} = require("./grancheff-stock-observation");
+const {createStagingContext, emulator} = require("./grancheff-staging-policy");
 
 /** Verifies a Google-signed machine ID token, not a Firebase user ID token.
  * @param {string} token Private bearer token.
@@ -28,6 +28,21 @@ function createAuthenticatedShadowHandler(db, config) {
       db.projectId !== "demo-chamae-maximo") {
     throw Error("AUTHENTICATED_SHADOW_EMULATOR_ONLY");
   }
+  return createAuthenticatedHandler(db, config);
+}
+
+function createAuthenticatedStagingHandler(db, input) {
+  // Test adapters are accepted only on the existing, exact demo emulator.
+  if (!emulator(db) && ["verifyToken", "receive", "now"].some(k => input?.[k] != null)) {
+    throw Error("STAGING_TEST_ADAPTER_REJECTED");
+  }
+  const context = createStagingContext(db, input, input.now ? input.now() : Date.now());
+  const config = JSON.parse(JSON.stringify(input));
+  if (emulator(db)) for (const k of ["verifyToken", "now"]) if (input[k]) config[k] = input[k];
+  return createAuthenticatedHandler(db, config, context);
+}
+
+function createAuthenticatedHandler(db, config, runtimeContext) {
   const url = new URL(config.audience);
   if (url.protocol !== "https:" || !url.hostname.endsWith(".run.app") ||
       url.origin !== config.audience ||
@@ -63,6 +78,7 @@ function createAuthenticatedShadowHandler(db, config) {
         claims.email_verified !== true ||
         claims.email !== config.machineEmail ||
         claims.sub !== config.machineSubject ||
+        runtimeContext && (!Number.isSafeInteger(claims.iat) || claims.iat * 1000 > now() || claims.iat >= claims.exp) ||
         !Number.isSafeInteger(claims.exp) || claims.exp * 1000 <= now()) {
       return {status: 403, body: {code: "MACHINE_NOT_AUTHORIZED"}};
     }
@@ -76,6 +92,9 @@ function createAuthenticatedShadowHandler(db, config) {
         storeId: config.storeId,
         nowMs: now(),
         maxReadAgeMs: config.maxReadAgeMs,
+        runtimeContext,
+        machine: {issuer: claims.iss, audience: claims.aud,
+          machineEmail: claims.email, machineSubject: claims.sub},
       });
       return {status: 200, body: ack};
     } catch (_) {
@@ -84,4 +103,4 @@ function createAuthenticatedShadowHandler(db, config) {
     }
   };
 }
-module.exports = {createAuthenticatedShadowHandler};
+module.exports = {createAuthenticatedShadowHandler, createAuthenticatedStagingHandler};

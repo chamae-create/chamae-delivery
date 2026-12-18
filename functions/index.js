@@ -7,11 +7,16 @@ const {assertPurchasable, assertPixCanStart, updateActiveOrder,
     require("./order-cancellation-state");
 const {createOrderCancellation, cancelFromProvider} =
     require("./order-cancellation");
-const {confirmPaidPixOrderFromProvider, createPixPaymentVerification} = require("./pix-lifecycle");
+const {
+  PIX_EXPIRATION_DURATION,
+  computePixExpiresAt,
+  createPixLifecycleFunctions,
+  confirmPaidPixOrderFromProvider,
+} = require("./pix-lifecycle");
 const {prepareCustomerEligibility, checkProductEligibility} =
     require("./customer-onboarding");
 const {isCommerciallyBlocked, categoryReviewRequired,
-  integratedCommercialBlockReason} = require("./catalog-commercial-policy");
+  integratedCommercialBlockReason, prepareGranCheffStock} = require("./catalog-commercial-policy");
 
 const {
 
@@ -24,7 +29,7 @@ const {
 } = require("node:crypto");
 
 
-const {onRequest, HttpsError} = require("firebase-functions/v2/https");
+const {onCall, onRequest, HttpsError} = require("firebase-functions/v2/https");
 const {
   onDocumentCreated,
   onDocumentUpdated,
@@ -69,6 +74,24 @@ if (getApps().length === 0) {
 
 
 const db = getFirestore();
+exports.chamaeAtualizarApresentacaoProduto =
+    require("./catalog-presentation").createCatalogPresentation(db);
+const {createErpCheckout} = require("./erp-checkout");
+const erpCheckout = createErpCheckout(db, {prepareFinancial: prepararFinanceiroPedido});
+let automaticPixHandler;
+
+// A4/A5: no export without an explicit STAGING configuration artifact.
+// BEGIN A4_A5_STAGING_EXPORT
+if (process.env.GCLOUD_PROJECT === "chamae-delivery-staging" &&
+    (!process.env.GOOGLE_CLOUD_PROJECT ||
+      process.env.GOOGLE_CLOUD_PROJECT === "chamae-delivery-staging") &&
+    require("node:fs").existsSync(
+        require("node:path").join(__dirname, "grancheff-staging-approved.json"))) {
+  const configA5 = require("./grancheff-staging-approved.json");
+  const {createStagingStockEndpoint} = require("./grancheff-staging-endpoint");
+  exports.chamaeStockObservationA5 = createStagingStockEndpoint(db, configA5);
+}
+// END A4_A5_STAGING_EXPORT
 
 /**
  * Agrupa quantidades por produto sem permitir que itens inválidos se compensem.
@@ -136,7 +159,7 @@ function conferirItensFinanceiros(pedido, dados) {
  * @param {Object} pedido Pedido atual.
  * @return {Promise<Object>} Financeiro e referência para persistência.
  */
-async function prepararFinanceiroPedido(transaction, orderRef, pedido, cashReceivedAt = null) {
+async function prepararFinanceiroPedido(transaction, orderRef, pedido, stageErp = false, cashReceivedAt = null) {
   try {
     assertPurchasable(pedido);
   } catch (error) {
@@ -166,22 +189,38 @@ async function prepararFinanceiroPedido(transaction, orderRef, pedido, cashRecei
     }
     throw error;
   }
+  const erpQuotes = [];
   if (snapshot.exists) {
     const dados = snapshot.data();
     conferirItensFinanceiros(pedido, dados);
     // A frozen price is not a reusable authorization after revocation or an
     // expired age proof. This path starts a new reservation/payment attempt.
-    if (eligibility) {
-      for (const item of itens) {
-        const product = await transaction.get(db.collection("products").doc(item.id));
-        if (!product.exists) throw erroFinanceiro("PRODUTO_NAO_ENCONTRADO");
-        checkProductEligibility(eligibility, product.data());
-        if (isCommerciallyBlocked({...product.data(), id: product.id}) ||
-            categoryReviewRequired(product.data() || {})) {
-          throw erroFinanceiro("PRODUTO_BLOQUEADO_COMERCIALMENTE");
-        }
+    // Reusing a price never grants a new commercial authorization. Legacy
+    // customers also need the current catalog checks, independently of consent.
+    for (const item of itens) {
+      const snapshotProduto = await transaction.get(
+          db.collection("products").doc(item.id),
+      );
+      if (!snapshotProduto.exists) {
+        throw erroFinanceiro("PRODUTO_NAO_ENCONTRADO");
+      }
+      const product = {...snapshotProduto.data(), id: item.id};
+      checkProductEligibility(eligibility, product);
+      if (isCommerciallyBlocked(product) || categoryReviewRequired(product)) {
+        throw erroFinanceiro("PRODUTO_BLOQUEADO_COMERCIALMENTE");
+      }
+      if (product.isActive === false) throw erroFinanceiro("PRODUTO_INATIVO");
+      await prepareGranCheffStock(transaction, db, product, item.quantity);
+      const integratedBlock = integratedCommercialBlockReason(product);
+      if (integratedBlock) {
+        const quote = await erpCheckout.prepareProduct(transaction, product, item.quantity);
+        const frozen = dados.items.find(line => line.id === item.id);
+        if (!quote || !frozen || Math.round(frozen.price * 100) !== quote.unitPriceCents) throw erroFinanceiro("ERP_FROZEN_PRICE_RECONFIRMATION_REQUIRED");
+        const frozenLine = dados.erpPlan?.lines.find(line => line.productId === item.id);
+        if (!frozenLine || frozenLine.sourceProductId !== quote.sourceProductId || frozenLine.physicalQuantity !== quote.physicalQuantity || frozenLine.ruleVersion !== quote.ruleVersion) throw erroFinanceiro("ERP_FROZEN_MAPPING_RECONFIRMATION_REQUIRED");
       }
     }
+    if (!stageErp) await erpCheckout.assertReserved(transaction, orderRef, dados);
     return {ref, dados, novo: false};
   }
 
@@ -206,9 +245,12 @@ async function prepararFinanceiroPedido(transaction, orderRef, pedido, cashRecei
       throw erroFinanceiro("PRODUTO_BLOQUEADO_COMERCIALMENTE");
     }
     // New financial snapshots only. Frozen historical prices are unchanged.
+    if (product.isActive === false) throw erroFinanceiro("PRODUTO_INATIVO");
+    await prepareGranCheffStock(transaction, db, product, item.quantity);
     const integratedBlock = integratedCommercialBlockReason(product);
-    if (integratedBlock) throw erroFinanceiro(integratedBlock);
-    const preco = product.priceBRL == null ? product.price : product.priceBRL;
+    const erpQuote = integratedBlock ? await erpCheckout.prepareProduct(transaction, product, item.quantity) : null;
+    if (erpQuote) erpQuotes.push(erpQuote);
+    const preco = erpQuote ? erpQuote.unitPriceCents / 100 : product.priceBRL == null ? product.price : product.priceBRL;
     const precoCentavos = Math.round((preco + Number.EPSILON) * 100);
     if (
       typeof preco !== "number" || !Number.isFinite(preco) || preco < 0 ||
@@ -257,6 +299,7 @@ async function prepararFinanceiroPedido(transaction, orderRef, pedido, cashRecei
   }
 
   const dados = {
+    ...(erpQuotes.length ? {erpPlan: erpCheckout.makePlan(erpQuotes)} : {}),
     items,
     itemsTotal: subtotalCentavos / 100,
     deliveryFee: delivery.feeCents / 100,
@@ -285,6 +328,7 @@ async function prepararFinanceiroPedido(transaction, orderRef, pedido, cashRecei
     version: 1,
     createdAt: FieldValue.serverTimestamp(),
   };
+  if (!stageErp) await erpCheckout.assertReserved(transaction, orderRef, dados);
   return {ref, dados, novo: true, quoteRef: delivery.quoteRef, quoteToCreate: delivery.quoteToCreate};
 }
 
@@ -1640,7 +1684,7 @@ exports.chamaeMercadoPagoWebhook = onRequest(
                 await cancelFromProvider(db, externalReference,
                     {orderId, amount: totalAmount,
                       status, detail: statusDetail},
-                    {release: resolverReservaNaTransacao,
+                    {release: resolverReservaNaTransacao, erp: erpCheckout,
                       checkFinancial: conferirItensFinanceiros});
               } catch (error) {
                 console.error("PIX terminal requires reconciliation",
@@ -2033,6 +2077,7 @@ exports.chamaeCriarPix = onRequest(
 
 
       try {
+        await erpCheckout.ensureReserved(orderRef);
         await db.runTransaction(
 
             async (transaction) => {
@@ -2099,7 +2144,7 @@ exports.chamaeCriarPix = onRequest(
         );
       } catch (error) {
         if (error.financeiro) {
-          response.status(400).json({erro: error.message});
+          response.status(error.erpRetryable ? 503 : 400).json({erro: error.message, ...(error.erpRetryable ? {retryable: true} : {})});
           return;
         }
         if (
@@ -2208,6 +2253,11 @@ exports.chamaeCriarPix = onRequest(
         processing_mode:
 
             "automatic",
+
+
+        expiration_time:
+
+            PIX_EXPIRATION_DURATION,
 
 
         transactions: {
@@ -2421,6 +2471,11 @@ exports.chamaeCriarPix = onRequest(
               FieldValue.serverTimestamp(),
 
 
+          pixExpiresAt:
+
+              computePixExpiresAt(dados),
+
+
           paymentStatus:
 
               "Aguardando confirmação",
@@ -2519,7 +2574,7 @@ exports.chamaeCriarPixAutomatico = onDocumentCreated(
       retry: true,
       maxInstances: 5,
     },
-    async (event) => {
+    automaticPixHandler = async (event) => {
       const snapshot = event.data;
 
       if (!snapshot || !snapshot.exists) {
@@ -2560,6 +2615,7 @@ exports.chamaeCriarPixAutomatico = onDocumentCreated(
       let pedidoParaPayer = pedidoInicial;
 
       try {
+        await erpCheckout.ensureReserved(orderRef);
         await db.runTransaction(
             async (transaction) => {
               const atual = await transaction.get(orderRef);
@@ -2640,11 +2696,11 @@ exports.chamaeCriarPixAutomatico = onDocumentCreated(
 
         try {
           await updateActiveOrder(db, orderRef, {
-            mercadoPagoCreateStatus: "error",
+            mercadoPagoCreateStatus: error.erpRetryable ? "pending_erp" : "error",
             mercadoPagoLastErrorCode:
                 error.financeiro ? error.message : "PREPARATION_ERROR",
             ...(error.financeiro ? {
-              financialValidationStatus: "rejected",
+              financialValidationStatus: error.erpRetryable ? "pending" : "rejected",
               financialValidationError: error.message,
             } : {}),
             mercadoPagoLastErrorAt:
@@ -2681,6 +2737,7 @@ exports.chamaeCriarPixAutomatico = onDocumentCreated(
         total_amount: valorMercadoPago,
         external_reference: orderDocumentId,
         processing_mode: "automatic",
+        expiration_time: PIX_EXPIRATION_DURATION,
         transactions: {
           payments: [
             {
@@ -2828,6 +2885,8 @@ exports.chamaeCriarPixAutomatico = onDocumentCreated(
               "created",
           mercadoPagoCreatedAt:
               FieldValue.serverTimestamp(),
+          pixExpiresAt:
+              computePixExpiresAt(dados),
           paymentStatus:
               "Aguardando confirmação",
           status:
@@ -2903,11 +2962,15 @@ async function reservarPagamentoEntrega(transaction, orderRef, orderId, metodo, 
     pedido.stockReservationStatus === "finalized" ||
     pedido.stockReservationStatus === "released";
 
+  // This event may replay long after the original reservation.
+  // Fresher inventory is required only for a NEW commercial effect.
+  if (jaReservado || pedido.paymentStatus === "Pago" ||
+      pedido.status === "Concluído") return;
+
   const itens =
       agruparItensEstoque(pedido.itemsList);
 
   if (!itens || itens.length === 0) {
-    if (jaReservado) return;
     transaction.update(orderRef, {
       stockReservationStatus: "requires_review",
       stockReservationError: itens ?
@@ -2919,28 +2982,11 @@ async function reservarPagamentoEntrega(transaction, orderRef, orderId, metodo, 
   }
 
   const financeiro = await prepararFinanceiroPedido(
-      transaction, orderRef, pedido, atual.createTime,
+      transaction, orderRef, pedido, false, atual.createTime,
   );
   validarPagamentoEntrega(pedido, financeiro.dados);
-
-  if (jaReservado) {
-    if (financeiro.novo) {
-      transaction.set(financeiro.ref, financeiro.dados);
-      if (financeiro.quoteRef) {
-        if (financeiro.quoteToCreate) {
-          transaction.create(financeiro.quoteRef, {...financeiro.quoteToCreate, orderId});
-        } else {
-          transaction.update(financeiro.quoteRef, {orderId});
-        }
-      }
-    }
-    if (pedido.financialValidationStatus !== "validated") {
-      transaction.update(orderRef, {
-        ...camposFinanceirosPedido(pedido, financeiro.dados),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-    }
-    return;
+  if (actorUid && financeiro.dados.erpPlan) {
+    return {failure: "O pedido depende da confirmação da reserva pelo ERP."};
   }
 
   const itensValidados = [];
@@ -3130,6 +3176,7 @@ exports.chamaeReservarEstoquePagamentoEntrega = onDocumentCreated(
       }
 
       try {
+        await erpCheckout.ensureReserved(orderRef);
         await db.runTransaction((transaction) => reservarPagamentoEntrega(
             transaction, orderRef, orderId, metodo,
         ));
@@ -3240,6 +3287,11 @@ async function resolverReservaNaTransacao(
   );
   const financeiroSalvo = financeiroSnapshot.exists ?
     financeiroSnapshot.data() : null;
+  if (erpCheckout.isPlan(financeiroSalvo)) {
+    await erpCheckout.requestTransitionInTx(transaction, orderRef, pedido, financeiroSalvo, deveLiberar ? "cancel" : "commit");
+    transaction.update(orderRef, {stockProcessingStatus: "pending", stockProcessingError: "ERP_ACK_PENDING"});
+    return;
+  }
   if (financeiroSalvo && deveFinalizar) {
     conferirItensFinanceiros(pedido, financeiroSalvo);
   }
@@ -3418,6 +3470,10 @@ async function resolverReservaNaTransacao(
   );
 }
 
+Object.assign(exports, require("./erp-functions").createErpFunctions(db, erpCheckout, async ref => {
+  await automaticPixHandler({data: await ref.get(), params: {orderId: ref.id}});
+}, {secrets: [mercadoPagoToken]}));
+
 exports.chamaeResolverReservaEstoque = onDocumentUpdated(
     {
       document: "orders/{orderId}",
@@ -3436,8 +3492,11 @@ exports.chamaeResolverReservaEstoque = onDocumentUpdated(
       }
 
       const depois = afterSnapshot.data() || {};
+      // Pending ERP creation is owned by checkout, not a competing reserve
+      // trigger. This existing status trigger reconciles terminal effects only.
+      if (depois.erpIntegrationStatus && !isCancelled(depois) && depois.paymentStatus !== "Pago") return;
 
-      if (depois.stockReservationStatus !== "reserved") {
+      if (depois.stockReservationStatus !== "reserved" && !depois.erpIntegrationStatus) {
         return;
       }
 
@@ -3449,6 +3508,7 @@ exports.chamaeResolverReservaEstoque = onDocumentUpdated(
             async (transaction) => resolverReservaNaTransacao(
                 transaction, orderRef, orderId),
         );
+        await erpCheckout.syncTerminal(orderRef);
       } catch (error) {
         console.error(
             "Erro ao resolver reserva de estoque.",
@@ -3508,7 +3568,16 @@ Object.assign(exports, require("./customer-account")
     .createCustomerAccountFunctions(db));
 
 Object.assign(exports, createOrderCancellation(db, {
-  release: resolverReservaNaTransacao, checkFinancial: conferirItensFinanceiros,
+  release: resolverReservaNaTransacao, checkFinancial: conferirItensFinanceiros, erp: erpCheckout,
+}));
+const pixLifecycleHelpers = {
+  groupStockItems: agruparItensEstoque,
+  checkFinancial: conferirItensFinanceiros,
+  orderFinancialFields: camposFinanceirosPedido,
+  erp: erpCheckout,
+};
+Object.assign(exports, createPixLifecycleFunctions(db, {
+  mercadoPagoToken, helpers: pixLifecycleHelpers,
 }));
 Object.assign(exports, require("./delivery-contingency")
     .createDeliveryContingency(db));
@@ -3552,15 +3621,6 @@ Object.assign(exports, require("./delivery-pin-verification").createDeliveryPinV
 
 // H03 local integration: independent courier remuneration; no customer freight changes.
 Object.assign(exports, require("./courier-remuneration").createCourierRemuneration(db));
-
-const pixLifecycleHelpers = {
-  groupStockItems: agruparItensEstoque,
-  checkFinancial: conferirItensFinanceiros,
-  orderFinancialFields: camposFinanceirosPedido,
-};
-exports.chamaeVerificarPix = createPixPaymentVerification(db, {
-  mercadoPagoToken, helpers: pixLifecycleHelpers,
-});
 
 // Customer push registration and order status notifications.
 Object.assign(exports, require("./customer-push-notifications").createCustomerPushFunctions(db));

@@ -63,7 +63,7 @@ async function compensate(db, command, operation, helpers) {
   const cancellationRef = db.collection("orderCancellations").doc(orderId);
   const returnRef = db.collection("orderReturns").doc(orderId);
   const compensationRef = db.collection("orderCompensations").doc(orderId);
-  return db.runTransaction(async (tx) => {
+  const result = await db.runTransaction(async (tx) => {
     const receipt = await tx.get(receiptRef);
     if (receipt.exists) {
       if (receipt.data().fingerprint !== fingerprint) throw new HttpsError("already-exists", "Tentativa já utilizada.");
@@ -110,11 +110,13 @@ async function compensate(db, command, operation, helpers) {
         .includes(order.status) && !(operation === "restock" && isCancelled(order))) {
       fail("ORDER_STATE_REVIEW_REQUIRED");
     }
+    const erp = !!financial?.erpPlan;
     const unreservedFailure = command.storeCancellation &&
       ["error", "requires_review"].includes(order.stockReservationStatus) &&
       !order.stockReservedAt && !order.stockProcessed && !order.stockFinalized &&
       !["processed", "requires_review"].includes(order.stockProcessingStatus);
-    const inventory = unreservedFailure ? "pending" : inventoryState(order);
+    const inventory = erp ? await helpers.erp.inventoryInTx(tx, ref, financial) :
+      unreservedFailure ? "pending" : inventoryState(order);
     const deliveryOrder = order.status === "Em Entrega" ? {...order, status: "Saiu para Entrega"} : order;
     if (operation === "restock" || operation === "cancel" &&
         inventory === "reserved" && needsReturnProof(deliveryOrder)) {
@@ -128,7 +130,7 @@ async function compensate(db, command, operation, helpers) {
         !isCancelled(order) && order.status !== "Concluído")) fail("RETURN_REQUIRES_VALID_COMMIT");
     const items = itemsFor(order, financial);
     const products = [];
-    for (const item of items) {
+    for (const item of erp ? [] : items) {
       const productRef = db.collection("products").doc(item.id);
       const doc = await tx.get(productRef);
       const product = doc.exists ? doc.data() : null;
@@ -143,14 +145,15 @@ async function compensate(db, command, operation, helpers) {
       products.push({...item, ref: productRef, product});
     }
     const store = command.storeCancellation ? await prepareStoreCancellation(tx, db, ref, order, command) : null;
+    const transition = erp ? await helpers.erp.requestTransitionInTx(tx, ref, order, financial, operation === "cancel" ? "cancel" : "restock", {requestId: receiptRef.id, returnRevision: physicalReturn.exists ? physicalReturn.data().revision : null}) : null;
     const stamp = FieldValue.serverTimestamp();
-    let stockAction = "none";
-    if (operation === "cancel" && inventory === "reserved") {
+    let stockAction = transition ? transition.stockAction : "none";
+    if (!erp && operation === "cancel" && inventory === "reserved") {
       // Shared existing local RELEASE, strict and atomic with cancellation.
       await helpers.release(tx, ref, orderId, false, true);
       stockAction = "release_local_reservation";
     }
-    if (operation === "restock") {
+    if (!erp && operation === "restock") {
       for (const item of products) tx.update(item.ref, {stock: item.product.stock + item.quantity});
       stockAction = "restock_local_after_verified_commit";
     }
@@ -161,24 +164,31 @@ async function compensate(db, command, operation, helpers) {
         refundStatus: "not_required", financialAction: "none"});
     }
     tx.update(ref, {status: next, ...(operation === "cancel" ? {cancellationStatus: "cancelled", cancelledAt: stamp} :
-      {returnStatus: "restocked", returnedAt: stamp}),
+      {returnStatus: erp ? "pending" : "restocked", returnedAt: stamp}),
     ...(store?.fields || {}),
-    compensationStatus: compensation.refundStatus === "not_required" && inventory !== "committed" ?
+    compensationStatus: !erp && compensation.refundStatus === "not_required" && inventory !== "committed" ?
       "not_required" : "required",
     ...(command.provider ? {mercadoPagoStatus: command.provider.status,
       mercadoPagoStatusDetail: command.provider.detail} : {})});
-    tx.set(compensationRef, {...compensation, inventoryState: operation === "restock" ? "restocked" :
+    tx.set(compensationRef, {...compensation, inventoryState: transition ? transition.stockAction : operation === "restock" ? "restocked" :
       inventory === "reserved" ? "released" : inventory,
     stockAction, originalPaymentStatus: order.paymentStatus, updatedAt: stamp}, {merge: true});
     tx.set(operation === "cancel" ? cancellationRef : returnRef, {schemaVersion: 1, orderId, actorUid, reason,
       previous: state(order), nextStatus: next, stockAction, financialAction: compensation.financialAction,
-      inventoryState: operation === "restock" ? "restocked" : inventory === "reserved" ? "released" : inventory,
+      inventoryState: transition ? transition.stockAction : operation === "restock" ? "restocked" : inventory === "reserved" ? "released" : inventory,
       physicalReturnRevision: physicalReturn.exists ? physicalReturn.data().revision : null,
       createdAt: stamp});
     tx.set(receiptRef, {orderId, operation, fingerprint, createdAt: stamp});
     store?.write(stamp);
-    return {orderId, operation, replayed: false};
+    return {orderId, operation, replayed: false, ...(erp ? {erpPending: true} : {})};
   });
+  if (helpers.erp) {
+    try {
+      const state = await helpers.erp.reconcile(orderId);
+      if (state) return {...result, erpPending: !["released", "restocked"].includes(state)};
+    } catch {return {...result, erpPending: true};}
+  }
+  return result;
 }
 
 function createOrderCancellation(db, helpers) {

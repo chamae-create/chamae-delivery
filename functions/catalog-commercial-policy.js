@@ -65,8 +65,13 @@ function categoryReviewRequired(product = {}) {
  * @return {?string} Blocking reason.
  */
 function integratedCommercialBlockReason(product = {}) {
-  return product.PRO_CODIGO != null ?
+  return product.PRO_CODIGO != null || product.source === "grancheff" ?
     "GRANCHEFF_COMMERCIAL_RELEASE_PENDING" : null;
 }
+// Lazy dependency: the freshness validator reuses the existing observation
+// normalizer, which also consumes this commercial policy.
+async function prepareGranCheffStock(...args) {
+  return require("./grancheff-stock-freshness").prepareGranCheffStock(...args);
+}
 module.exports = {isCommerciallyBlocked, categoryReviewRequired,
-  integratedCommercialBlockReason};
+  integratedCommercialBlockReason, prepareGranCheffStock};

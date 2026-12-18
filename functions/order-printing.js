@@ -22,7 +22,8 @@ async function registerPrint(db, request) {
       typeof data.orderId !== "string" ||
       typeof data.requestId !== "string" ||
       Object.keys(data).some((key) =>
-        !["orderId", "requestId", "part", "paperMm"].includes(key)) ||
+        !["orderId", "requestId", "part", "paperMm", "mode"].includes(key)) ||
+      (data.mode !== undefined && !["initial", "reprint"].includes(data.mode)) ||
       !/^[A-Za-z0-9_-]{1,128}$/.test(data.orderId || "") ||
       !/^[A-Za-z0-9_-]{16,100}$/.test(data.requestId || "") ||
       !["both", "separation", "delivery"].includes(data.part) ||
@@ -31,28 +32,36 @@ async function registerPrint(db, request) {
   }
   return db.runTransaction(async (tx) => {
     await authorize(tx, db, actor, data.orderId);
-    const id = createHash("sha256").update(actor.uid + ":" +
-        data.requestId).digest("hex");
+    const requestScope = data.mode ? [actor.uid, data.orderId, data.requestId].join(":") :
+      actor.uid + ":" + data.requestId;
+    const id = createHash("sha256").update(requestScope).digest("hex");
     const log = db.doc("orderPrintLogs/" + id);
     const stats = db.doc("orderPrintStats/" + data.orderId);
+    const parts = data.part === "both" ? ["separation", "delivery"] : [data.part];
     const [previous, summary] = await Promise.all([tx.get(log), tx.get(stats)]);
+    const claimedParts = summary.data()?.initialParts ?? [];
     if (previous.exists) {
       const prior = previous.data();
       if (prior.orderId !== data.orderId || prior.part !== data.part ||
-          prior.paperMm !== data.paperMm) {
+          prior.paperMm !== data.paperMm || prior.mode !== data.mode) {
         throw new HttpsError("already-exists", "Pedido de impressão repetido.");
       }
-      return {count: prior.count, replayed: true};
+      return {count: prior.count, replayed: true, ...(data.mode ? {printAuthorized: false} : {})};
+    }
+    if (data.mode === "initial" && parts.some(part => claimedParts.includes(part))) {
+      return {count: summary.data()?.count ?? 0, replayed: true, printAuthorized: false};
     }
     const count = (summary.exists ? summary.data().count : 0) + 1;
     const attendantName = typeof actor.token?.attendantName === "string" &&
       actor.token.attendantName.trim() ? actor.token.attendantName.trim() : null;
+    tx.set(stats, {count, ...(data.mode === "initial" ? {initialParts: [...claimedParts, ...parts]} : {})},
+        {merge: true});
     tx.create(log, {orderId: data.orderId, actorUid: actor.uid, count,
       ...(attendantName ? {attendantName} : {}),
       part: data.part, paperMm: data.paperMm,
+      ...(data.mode ? {mode: data.mode} : {}),
       requestedAt: FieldValue.serverTimestamp()});
-    tx.set(stats, {count});
-    return {count, replayed: false};
+    return {count, replayed: false, ...(data.mode ? {printAuthorized: true} : {})};
   });
 }
 /** Callable export.

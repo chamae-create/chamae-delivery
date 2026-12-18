@@ -139,10 +139,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       widget.verification ?? ConfiguredAccountVerification();
   static const double _pygPerBrl = 1500.0;
   static const double _brlPerUsd = 5.0;
-  // Cotações internas exclusivas para devolução de troco em Real.
-  // Não são exibidas ao cliente.
-  static const double _usdChangeToBrl = 4.70;
-  static const double _pygChangePerBrl = 1600.0;
   @override
   void initState() {
     super.initState();
@@ -471,11 +467,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       case 'USD':
         final surplusUSD = amount - displayedTotal;
         if (surplusUSD <= 0) return 0;
-        return surplusUSD * _usdChangeToBrl;
+        return surplusUSD * _brlPerUsd;
       case 'PYG':
         final surplusPYG = amount - displayedTotal;
         if (surplusPYG <= 0) return 0;
-        return surplusPYG / _pygChangePerBrl;
+        return surplusPYG / _pygPerBrl;
       default:
         final surplusCentavos =
             LaunchFinancialPolicy.toCentavos(amount, name: 'cashTendered') -
@@ -567,12 +563,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         if (currency == 'USD') {
           final neededUSD = remainingBefore / _brlPerUsd;
           final surplusUSD = amount - neededUSD;
-          return surplusUSD > 0 ? surplusUSD * _usdChangeToBrl : 0;
+          return surplusUSD > 0 ? surplusUSD * _brlPerUsd : 0;
         }
         if (currency == 'PYG') {
           final neededPYG = remainingBefore * _pygPerBrl;
           final surplusPYG = amount - neededPYG;
-          return surplusPYG > 0 ? surplusPYG / _pygChangePerBrl : 0;
+          return surplusPYG > 0 ? surplusPYG / _pygPerBrl : 0;
         }
         return partBRL - remainingBefore;
       }
@@ -965,7 +961,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       'totalBRL': amounts.totalBRL,
       'displayCurrency': _selectedCurrency,
       'displayTotal': _convertFromBRL(_totalFinal),
-      'exchangeRateSource': 'BRL_no_conversion',
+      'exchangeRateSource': switch (_selectedCurrency) {
+        'PYG' => 'fixed_app_rate_pyg_1500',
+        'USD' => 'fixed_app_rate_usd_5_00',
+        _ => 'BRL_no_conversion',
+      },
+      if (_selectedCurrency == 'PYG') 'exchangeRatePYGPerBRL': _pygPerBrl,
+      if (_selectedCurrency == 'USD') 'exchangeRateBRLPerUSD': _brlPerUsd,
       'exchangeRateCapturedAt': FieldValue.serverTimestamp(),
       'paymentMethod': _paymentMethodForOrder,
       'paymentStatus':
@@ -976,14 +978,14 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       'cashTenderedBRL': _paymentMethod == 'Dinheiro' ? _cashPaidBRL : null,
       'changeBRL': _paymentMethod == 'Dinheiro' ? _cashChangeBRL : null,
       'cashChangeRateUSDToBRL': _splitPayment
-          ? _usdChangeToBrl
+          ? _brlPerUsd
           : _paymentMethod == 'Dinheiro' && _selectedCurrency == 'USD'
-              ? _usdChangeToBrl
+              ? _brlPerUsd
               : null,
       'cashChangeRatePYGPerBRL': _splitPayment
-          ? _pygChangePerBrl
+          ? _pygPerBrl
           : _paymentMethod == 'Dinheiro' && _selectedCurrency == 'PYG'
-              ? _pygChangePerBrl
+              ? _pygPerBrl
               : null,
       'splitPayment': _splitPayment,
       'paymentParts': _splitPayment ? _paymentParts : null,

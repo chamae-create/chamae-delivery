@@ -47,34 +47,49 @@ async function savePixCreation(db, ref, patch) {
     const snapshot = await tx.get(ref);
     if (!snapshot.exists) fail("ORDER_NOT_FOUND");
     const order = snapshot.data();
-    if (order.mercadoPagoOrderId && patch.mercadoPagoOrderId && order.mercadoPagoOrderId !== patch.mercadoPagoOrderId) {
-      const key = createHash("sha256").update(JSON.stringify([order.mercadoPagoOrderId, patch.mercadoPagoOrderId]))
+    const providerFields = ["mercadoPagoOrderId", "mercadoPagoPaymentId"];
+    const conflict = providerFields.find((field) => order[field] && patch[field] && order[field] !== patch[field]);
+    if (conflict) {
+      const compensationRef = db.collection("orderCompensations").doc(ref.id);
+      const compensation = (await tx.get(compensationRef)).data() || {};
+      const preserveCompensation = ["required", "verification_required", "confirmed"].includes(compensation.refundStatus);
+      const key = createHash("sha256").update(JSON.stringify([ref.id, conflict, order[conflict], patch[conflict]]))
           .digest("hex");
       tx.set(db.collection("orderCompensationAudit").doc(key), {
         orderId: ref.id, operation: "provider_id_conflict", actorUid: "pix_creation",
-        originalProviderId: order.mercadoPagoOrderId, observedProviderId: patch.mercadoPagoOrderId,
+        providerField: conflict, originalProviderId: order[conflict], observedProviderId: patch[conflict],
         createdAt: FieldValue.serverTimestamp(),
       });
-      tx.set(db.collection("orderCompensations").doc(ref.id), {schemaVersion: 1,
-        refundStatus: "verification_required", financialAction: "provider_id_conflict_review_required",
+      tx.set(compensationRef, {schemaVersion: 1,
+        refundStatus: preserveCompensation ? compensation.refundStatus : "verification_required",
+        financialAction: preserveCompensation && compensation.financialAction ?
+          compensation.financialAction : "provider_id_conflict_review_required",
+        providerIdConflictReviewStatus: "required",
         updatedAt: FieldValue.serverTimestamp()}, {merge: true});
       tx.update(ref, {compensationStatus: "required"});
       return;
     }
+    // A POST response cannot erase an existing identity, including with null
+    // placeholders, or regress facts already confirmed by the provider lookup.
+    const creationPatch = {...patch};
+    for (const field of providerFields) {
+      if (order[field] || creationPatch[field] == null) delete creationPatch[field];
+    }
+    if (order.paymentStatus === "Pago" || order.status === "Concluído" ||
+        ["canceled", "cancelled", "refunded"].includes(order.mercadoPagoStatus)) {
+      for (const field of ["mercadoPagoStatus", "mercadoPagoStatusDetail",
+        "mercadoPagoPaymentStatus", "mercadoPagoPaymentStatusDetail"]) delete creationPatch[field];
+    }
     const metadataForClosed = () => {
-      const metadata = {...patch};
+      const metadata = {...creationPatch};
       delete metadata.paymentStatus; delete metadata.status;
-      if (order.paymentStatus === "Pago" || ["canceled", "cancelled", "refunded"].includes(order.mercadoPagoStatus)) {
-        for (const key of ["mercadoPagoStatus", "mercadoPagoStatusDetail", "mercadoPagoPaymentStatus"]) {
-          delete metadata[key];
-        }
-      }
       return metadata;
     };
     if (isCancelled(order)) {
       const metadata = metadataForClosed();
       const terminal = ["canceled", "cancelled"].includes(order.mercadoPagoStatus) && order.paymentStatus !== "Pago";
-      tx.update(ref, {...metadata, ...(!terminal ? {compensationStatus: "required"} : {})});
+      const update = {...metadata, ...(!terminal ? {compensationStatus: "required"} : {})};
+      if (Object.keys(update).length) tx.update(ref, update);
       tx.set(db.collection("orderCompensations").doc(ref.id), {
         schemaVersion: 1, refundStatus: order.paymentStatus === "Pago" ? "required" :
           terminal ? "not_required" : "verification_required",
@@ -82,7 +97,7 @@ async function savePixCreation(db, ref, patch) {
           "external_pix_refund_required" : terminal ? "none" : "verify_and_cancel_provider_charge",
         providerCancellationStatus: terminal ? "confirmed" : "unconfirmed",
         pixCreationInFlight: true,
-        mercadoPagoOrderId: patch.mercadoPagoOrderId || null,
+        mercadoPagoOrderId: order.mercadoPagoOrderId || patch.mercadoPagoOrderId || null,
         updatedAt: FieldValue.serverTimestamp(),
       }, {merge: true});
       return;
@@ -90,8 +105,8 @@ async function savePixCreation(db, ref, patch) {
     // A webhook may arrive before the POST response is saved.
     if (order.paymentStatus === "Pago" || order.status === "Concluído") {
       const metadata = metadataForClosed();
-      tx.update(ref, metadata);
-    } else tx.update(ref, patch);
+      if (Object.keys(metadata).length) tx.update(ref, metadata);
+    } else if (Object.keys(creationPatch).length) tx.update(ref, creationPatch);
   });
 }
 
