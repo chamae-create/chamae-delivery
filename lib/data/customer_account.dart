@@ -48,7 +48,7 @@ class FirebaseCustomerAccount implements CustomerAccountRepository {
   @override
   Future<void> reauthenticate() async {
     _check();
-    await auth.confirmIdentity().timeout(const Duration(seconds: 90));
+    await auth.confirmIdentity(revokeAppleForClosure: true).timeout(const Duration(seconds: 90));
     _check();
   }
 

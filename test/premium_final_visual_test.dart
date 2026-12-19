@@ -66,7 +66,7 @@ void main() {
     },
   );
 
-  testWidgets('catalog photograph uses 1:1 aspect ratio, cover and #F6F1E7 fallback', (
+  testWidgets('catalog photograph uses 1:1 aspect ratio, contain and white fallback', (
     tester,
   ) async {
     // Transparent one-pixel image tests layout only; it is never a product asset.
@@ -97,9 +97,9 @@ void main() {
     final aspectRatio = tester.widget<AspectRatio>(find.byType(AspectRatio));
     expect(aspectRatio.aspectRatio, 1.0);
     final image = tester.widget<Image>(find.byType(Image));
-    expect(image.fit, BoxFit.cover);
+    expect(image.fit, BoxFit.contain);
     expect(tester.getSize(find.byType(Image)), const Size(200, 200));
-    expect(ProductImage.fallbackBackground, const Color(0xFFF6F1E7));
+    expect(ProductImage.fallbackBackground, const Color(0xFFFFFFFF));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

@@ -113,8 +113,20 @@ class CustomerPolicy {
       termsText.trim().isNotEmpty &&
       privacyText.trim().isNotEmpty &&
       alcoholNotice.trim().isNotEmpty &&
-      Uri.tryParse(termsUrl ?? '')?.scheme == 'https' &&
-      Uri.tryParse(privacyUrl ?? '')?.scheme == 'https';
+      validDocumentUrl(termsUrl) &&
+      validDocumentUrl(privacyUrl);
+}
+
+bool validDocumentUrl(String? value) {
+  final uri = Uri.tryParse(value ?? '');
+  if (uri == null || uri.scheme != 'https') return false;
+  if (!kReleaseMode) return true;
+  return uri.host.isNotEmpty &&
+      uri.userInfo.isEmpty &&
+      uri.host != 'localhost' &&
+      !uri.host.endsWith('.invalid') &&
+      !uri.host.endsWith('.test') &&
+      !['example.com', 'example.org', 'example.net'].contains(uri.host);
 }
 
 const developmentCustomerPolicy = CustomerPolicy(

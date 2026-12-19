@@ -182,7 +182,7 @@ class _IdentificationState extends State<CustomerIdentificationScreen> {
       document.clear();
       if (mounted) widget.onComplete();
     } catch (e, st) {
-      debugPrint('Identity save failed: $e\n$st');
+      if (kDebugMode) debugPrint('Identity save failed: $e\n$st');
       if (mounted) {
         setState(() => error = kDebugMode
             ? '${l.identitySaveFailed} ($e)'

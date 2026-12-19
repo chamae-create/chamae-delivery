@@ -94,8 +94,8 @@ workflows:
         submit_to_testflight: true
         submit_to_app_store: false
 
-  ios-production-testflight:
-    name: Chamae client - PRODUCAO TestFlight (br.com.loumak.chamae)
+  ios-production-build: &ios_production
+    name: Chamae Cliente - PRODUCAO IPA (manual, sem upload)
     instance_type: mac_mini_m2
     max_build_duration: 90
     integrations:
@@ -146,7 +146,7 @@ workflows:
           LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" || echo 0)
           if ! [[ "$LATEST" =~ ^[0-9]+$ ]]; then LATEST=0; fi
           CANDIDATE=$((LATEST + 1))
-          NEW_BUILD_NUMBER=$(( CANDIDATE > 18 ? CANDIDATE : 18 ))
+          BASE=$(sed -n 's/^version: .*+//p' pubspec.yaml); NEW_BUILD_NUMBER=$(( CANDIDATE > BASE ? CANDIDATE : BASE ))
           echo "NEW_BUILD_NUMBER=$NEW_BUILD_NUMBER" >> "$CM_ENV"
           echo "Using Production TestFlight build number: $NEW_BUILD_NUMBER (latest=$LATEST)"
       - name: Build signed production IPA
@@ -158,6 +158,9 @@ workflows:
       - build/ios/archive/*.xcarchive
       - /tmp/xcodebuild_logs/*.log
       - ios/Podfile.lock
+  ios-production-testflight:
+    <<: *ios_production
+    name: Chamae - PRODUCAO TestFlight (upload manual)
     publishing:
       app_store_connect:
         auth: integration

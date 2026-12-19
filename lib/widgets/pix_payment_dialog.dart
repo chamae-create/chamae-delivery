@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -175,7 +176,7 @@ class PixPaymentDialogState extends State<PixPaymentDialog> {
       await FirebaseCustomerWorkspace()
           .save({'pending': null}).timeout(const Duration(seconds: 6));
     } catch (e) {
-      debugPrint('PixPaymentDialog clear pending non-fatal: $e');
+      if (kDebugMode) debugPrint('PixPaymentDialog clear pending non-fatal: $e');
     }
   }
 
@@ -267,7 +268,7 @@ class PixPaymentDialogState extends State<PixPaymentDialog> {
         });
       }
     } catch (e) {
-      debugPrint('PixPaymentDialog expiration verification non-fatal: $e');
+      if (kDebugMode) debugPrint('PixPaymentDialog expiration verification non-fatal: $e');
       if (mounted) {
         setState(() {
           _isCheckingExpiration = false;

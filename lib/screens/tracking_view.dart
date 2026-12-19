@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -121,13 +122,13 @@ class _TrackingViewState extends State<TrackingView> {
               .call({'orderDocumentId': docId}).timeout(
                   const Duration(seconds: 8));
         } catch (e) {
-          debugPrint('Tracking cancel attempt discard non-fatal: $e');
+          if (kDebugMode) debugPrint('Tracking cancel attempt discard non-fatal: $e');
         }
         try {
           await FirebaseCustomerWorkspace()
               .save({'pending': null}).timeout(const Duration(seconds: 6));
         } catch (e) {
-          debugPrint('Tracking cancel attempt workspace non-fatal: $e');
+          if (kDebugMode) debugPrint('Tracking cancel attempt workspace non-fatal: $e');
         }
       }
       if (!mounted) return;
@@ -194,7 +195,7 @@ class _TrackingViewState extends State<TrackingView> {
           await FirebaseCustomerWorkspace()
               .save({'pending': null}).timeout(const Duration(seconds: 6));
         } catch (e) {
-          debugPrint('Tracking cancel workspace clear non-fatal: $e');
+          if (kDebugMode) debugPrint('Tracking cancel workspace clear non-fatal: $e');
         }
       }
       if (!mounted) return;

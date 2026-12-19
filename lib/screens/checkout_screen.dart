@@ -1052,9 +1052,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               }
             }
           } on FirebaseException catch (e) {
-            debugPrint(
+            if (kDebugMode) {
+              debugPrint(
               '$_writeStage pending lookup (${e.code}): ${e.message}',
             );
+            }
             if (e.code != 'permission-denied' && e.code != 'not-found') {
               rethrow;
             }
@@ -1073,9 +1075,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     savedFee != _quote!.fee) ||
                 (savedTotal != null && savedTotal != _launchAmounts.totalBRL));
         if (staleUnsentMismatch) {
-          debugPrint(
+          if (kDebugMode) {
+            debugPrint(
             '[workspace] discarding stale pending proposal: savedMethod=$savedMethod savedPix=$savedPix expectedMethod=$_paymentMethodForOrder expectedPix=$aguardandoPix quoteInicial=$savedFee (quoteId=${payload['deliveryQuoteId']}), quoteRecalculado=${_quote?.fee} (quoteId=${_quote?.id})',
           );
+          }
           staleTerminal = true;
           _writeStage = '[workspace]';
           await _workspace!.save({'pending': null});
@@ -1148,9 +1152,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         );
       }
       if (previousFee != null && previousFee != _quote!.fee) {
-        debugPrint(
+        if (kDebugMode) {
+          debugPrint(
           'Checkout quote divergence (refresh): quoteInicial=$previousFee (quoteId=$previousQuoteId), quoteRecalculado=${_quote!.fee} (quoteId=${_quote!.id})',
         );
+        }
         final addressChanged =
             initialAddress.latitude != _deliveryAddress.latitude ||
                 initialAddress.longitude != _deliveryAddress.longitude ||
@@ -1215,9 +1221,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           }
           return snapshot.exists;
         } on FirebaseException catch (e, st) {
-          debugPrint(
+          if (kDebugMode) {
+            debugPrint(
             'Checkout existsOnServer FirebaseException (${e.code}): ${e.message}\n$st',
           );
+          }
           if (e.code == 'permission-denied' || e.code == 'not-found') {
             return false;
           }
@@ -1284,9 +1292,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         _quoteCache.remember(destination, current);
         final payloadFee = (payload['deliveryFee'] as num).toDouble();
         if (current.fee != payloadFee) {
-          debugPrint(
+          if (kDebugMode) {
+            debugPrint(
             'Checkout quote divergence (write): quoteInicial=$payloadFee (quoteId=${payload['deliveryQuoteId']}), quoteRecalculado=${current.fee} (quoteId=${current.id})',
           );
+          }
           final addressChanged =
               destination.latitude != _deliveryAddress.latitude ||
                   destination.longitude != _deliveryAddress.longitude ||
@@ -1531,8 +1541,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         ),
       );
     } catch (e, st) {
-      debugPrint(
+      if (kDebugMode) {
+        debugPrint(
           '$_writeStage Checkout _iniciarPagamentoPixReal erro: $e\n$st');
+      }
       await _clearUnsentPendingOnError(e);
       if (!mounted) return;
       setState(() => _isLoading = false);
@@ -1605,7 +1617,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         try {
           cleared = await _workspace!.completeOrder(created.reference.id);
         } catch (e, st) {
-          debugPrint('Checkout completeOrder non-fatal error: $e\n$st');
+          if (kDebugMode) debugPrint('Checkout completeOrder non-fatal error: $e\n$st');
         }
         if (cleared) {
           _notifyOrderConfirmed();
@@ -1625,7 +1637,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         ),
       );
     } catch (e, st) {
-      debugPrint('$_writeStage Checkout _gravarPedidoFirestore erro: $e\n$st');
+      if (kDebugMode) debugPrint('$_writeStage Checkout _gravarPedidoFirestore erro: $e\n$st');
       await _clearUnsentPendingOnError(e);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

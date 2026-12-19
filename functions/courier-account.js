@@ -45,6 +45,7 @@ function publicClosure(uid, job) {
       job.pendingEventManifest.count : (job.pendingEventIds || []).length),
     requestedAtMs: job.requestedAt.toMillis(), reviewDueAtMs: job.reviewDueAt.toMillis(),
     escalated: !!job.escalatedAt,
+    appleRevocationStatus: job.appleRevocationStatus || null,
     supportRequired: ["awaiting_operation", "provider_review_required"].includes(job.status)};
 }
 function terminal(order) {
@@ -191,7 +192,7 @@ async function processCourierClosure(db, auth, storage, uid, options = {}) {
     const snapshot = await tx.get(ref);
     if (!snapshot.exists) return null;
     const current = snapshot.data();
-    if (current.status === "provider_review_required") {
+    if (current.status === "provider_review_required" && current.reason !== "COURIER_APPLE_ADAPTER_REQUIRED") {
       if (now >= current.reviewDueAt.toMillis()) tx.update(ref, {escalatedAt: nowStamp(now)});
       return null;
     }
@@ -231,9 +232,14 @@ async function processCourierClosure(db, auth, storage, uid, options = {}) {
     if (user) {
       unprivileged(user.customClaims);
       if ((user.providerData || []).some((p) => p.providerId === "apple.com")) {
-        // Client F01 vault is deliberately not reused across account types.
-        await finish({status: "provider_review_required", reason: "COURIER_APPLE_ADAPTER_REQUIRED"});
-        return;
+        // The courier app attempts Apple revocation during reauthentication. No
+        // server API receipt is available for legacy credentials, so record the
+        // manual outcome without preventing account erasure (Apple TN3194).
+        await db.runTransaction(async (tx) => {
+          const current = await tx.get(ref);
+          if (current.data().leaseOwner !== owner) throw new Error("COURIER_CLOSURE_LEASE_LOST");
+          tx.update(ref, {appleRevocationStatus: "manual_required"});
+        });
       }
       await auth.revokeRefreshTokens(uid);
     }
@@ -258,7 +264,7 @@ async function processCourierClosure(db, auth, storage, uid, options = {}) {
       if (error.code !== "auth/user-not-found") throw error;
     }
     await finish({status: "completed", completedAt: FieldValue.serverTimestamp(),
-      lastFailureCode: FieldValue.delete()});
+      lastFailureCode: FieldValue.delete(), reason: FieldValue.delete()});
   } catch (_) {
     await finish({status: "processing", lastFailureCode: "RETRY_REQUIRED"});
     throw new Error("COURIER_CLOSURE_RETRY_REQUIRED");

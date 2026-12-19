@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>NSLocationWhenInUseUsageDescription</key>
-    <string>Usamos sua localização para encontrar o endereço de entrega quando você solicita.</string>
+    <string>Usamos sua localização ao solicitar seu endereço de entrega para calcular o frete e exibir o destino no mapa de acompanhamento do pedido.</string>
     <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-    <string>Usamos sua localização para calcular o frete e manter o endereço de entrega atualizado.</string>
+    <string>Usamos sua localização para localizar o endereço solicitado, calcular o frete e exibir o destino durante o acompanhamento da entrega.</string>
     <key>NSCameraUsageDescription</key>
     <string>Usamos a câmera quando você escolhe tirar uma foto para o seu perfil.</string>
     <key>NSPhotoLibraryUsageDescription</key>
@@ -17,7 +17,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Chamae Delivery</string>
+	<string>Chamaê Cliente</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -34,6 +34,11 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>comgooglemaps</string>
+		<string>googlechromes</string>
+	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIBackgroundModes</key>

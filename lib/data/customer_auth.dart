@@ -104,8 +104,10 @@ class FirebaseCustomerAuth implements CustomerAuth {
           final userCanceledCleanly =
               e.code == GoogleSignInExceptionCode.canceled && desc.isEmpty;
           if (userCanceledCleanly) rethrow;
-          debugPrint(
+          if (kDebugMode) {
+            debugPrint(
               '[customer-auth] GoogleSignIn fallback OAuth (${e.code.name}: $desc)');
+          }
           nativeResult = link
               ? await old.linkWithProvider(provider)
               : await auth.signInWithProvider(provider);
@@ -118,8 +120,10 @@ class FirebaseCustomerAuth implements CustomerAuth {
               ].contains(e.code) &&
               msg.isEmpty;
           if (userCanceledCleanly) rethrow;
-          debugPrint(
+          if (kDebugMode) {
+            debugPrint(
               '[customer-auth] PlatformException fallback OAuth (${e.code}: $msg)');
+          }
           nativeResult = link
               ? await old.linkWithProvider(provider)
               : await auth.signInWithProvider(provider);
@@ -239,7 +243,7 @@ class FirebaseCustomerAuth implements CustomerAuth {
     return GoogleAuthProvider.credential(idToken: token);
   }
 
-  Future<void> confirmIdentity() async {
+  Future<void> confirmIdentity({bool revokeAppleForClosure = false}) async {
     final user = auth.currentUser;
     if (user == null || user.isAnonymous) {
       throw const CustomerAuthFailure(
@@ -255,7 +259,18 @@ class FirebaseCustomerAuth implements CustomerAuth {
     if (kIsWeb) {
       await user.reauthenticateWithPopup(provider);
     } else if (apple) {
-      await user.reauthenticateWithProvider(provider);
+      final result = await user.reauthenticateWithProvider(provider);
+      await _checkUid(user.uid);
+      if (revokeAppleForClosure && defaultTargetPlatform == TargetPlatform.iOS) {
+        final authorizationCode = result.additionalUserInfo?.authorizationCode;
+        if (authorizationCode != null && authorizationCode.isNotEmpty) {
+          try {
+            await auth.revokeTokenWithAuthorizationCode(authorizationCode);
+          } on FirebaseAuthException {
+            // The backend still handles account erasure and legacy manual revocation.
+          }
+        }
+      }
     } else {
       await user.reauthenticateWithCredential(await _nativeGoogleCredential());
     }

@@ -2,7 +2,7 @@ name: chamae_delivery
 description: "Chamaê Delivery - Bebidas e Conveniência na Fronteira Brasil/Paraguai"
 publish_to: 'none'
 
-version: 1.0.4+20
+version: 1.0.4+21
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -30,6 +30,7 @@ dependencies:
   firebase_storage: ^13.6.0
   image_picker: ^1.2.3
   google_sign_in: ^7.2.0
+  url_launcher: ^6.3.1
 
 dev_dependencies:
   flutter_test:
@@ -37,6 +38,11 @@ dev_dependencies:
   flutter_lints: ^3.0.0
   flutter_launcher_icons: ^0.14.3
 
+  firebase_core_web: any
+  firebase_auth_web: any
+  cloud_firestore_web: any
+  flutter_web_plugins:
+    sdk: flutter
 flutter_launcher_icons:
   android: true
   ios: false

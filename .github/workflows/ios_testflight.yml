@@ -2,8 +2,12 @@ name: iOS TestFlight
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
+    inputs:
+      upload_to_testflight:
+        description: "Enviar o IPA ao TestFlight"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -227,6 +231,24 @@ jobs:
           puts "App Store provisioning profile verified for #{bundle_id}."
           RUBY
 
+      - name: Configure Google Maps iOS key
+        shell: bash
+        env:
+          CHAMAE_MAPS_IOS_API_KEY: ${{ secrets.CHAMAE_MAPS_IOS_API_KEY }}
+          CHAMAE_MAPS_API_KEY: ${{ secrets.CHAMAE_MAPS_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, plistlib
+          from pathlib import Path
+          key = (os.environ.get("CHAMAE_MAPS_IOS_API_KEY") or os.environ.get("CHAMAE_MAPS_API_KEY") or "").strip()
+          if not key:
+              raise SystemExit("MISSING_CHAMAE_MAPS_IOS_API_KEY")
+          path = Path("ios/Runner/Info.plist")
+          info = plistlib.loads(path.read_bytes())
+          info["GMSApiKey"] = key
+          path.write_bytes(plistlib.dumps(info))
+          PY
+
       - name: Build release IPA
         shell: bash
         run: |
@@ -234,11 +256,12 @@ jobs:
           flutter pub get
           base_build="$(sed -n 's/^version:.*+\([0-9][0-9]*\).*/\1/p' pubspec.yaml)"
           build_number="$((10#${base_build:-0} + GITHUB_RUN_NUMBER)).$GITHUB_RUN_ATTEMPT"
-          flutter build ipa --release \
+          flutter build ipa --release -t lib/main.dart --dart-define=CHAMAE_ENV=PRODUCTION \
             --build-number="$build_number" \
             --export-options-plist="$RUNNER_TEMP/testflight-signing/ExportOptions.plist"
 
       - name: Upload IPA to TestFlight
+        if: ${{ inputs.upload_to_testflight }}
         shell: bash
         env:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}

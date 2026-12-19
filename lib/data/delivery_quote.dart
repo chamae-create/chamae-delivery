@@ -295,14 +295,16 @@ class FirebaseDeliveryQuoter implements DeliveryQuoter {
               'Este endereço está fora da área de entrega disponível no momento.',
             );
           }
-          debugPrint(
+          if (kDebugMode) {
+            debugPrint(
             'chamaeCotarEntrega border retry failed (${retryError.code}): ${retryError.message}',
           );
+          }
         } catch (retryError) {
-          debugPrint('chamaeCotarEntrega border retry failed: $retryError');
+          if (kDebugMode) debugPrint('chamaeCotarEntrega border retry failed: $retryError');
         }
       }
-      debugPrint('chamaeCotarEntrega error (${error.code}): ${error.message}');
+      if (kDebugMode) debugPrint('chamaeCotarEntrega error (${error.code}): ${error.message}');
       throw DeliveryQuoteException(deliveryQuoteErrorMessage(error));
     }
   }

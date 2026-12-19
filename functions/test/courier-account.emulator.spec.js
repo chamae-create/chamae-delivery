@@ -191,18 +191,23 @@ test("old token cannot operate, recreate profile, self-approve or use client clo
   await assert.rejects(requestCustomerClosure(db, {...f.request,
     data: {expectedUid: f.uid, confirmation: "EXCLUIR MINHA CONTA", requestId: "f02-client-guard-0001"}}));
 });
-test("privileged Auth claims and Apple linkage never silently complete courier deletion", async () => {
+test("privileged Auth claims are rejected and legacy Apple linkage permits erasure with manual revocation status", async () => {
   const f = await fixture();
   await auth.setCustomUserClaims(f.uid, {roles: ["superadmin"]});
   await assert.rejects(f.submit(), {code: "permission-denied"});
   await auth.setCustomUserClaims(f.uid, {}); await f.submit();
-  const linkedAuth = {getUser: async () => ({customClaims: {}, providerData: [{providerId: "apple.com"}]})};
+  const linkedAuth = {
+    getUser: async () => ({customClaims: {}, providerData: [{providerId: "apple.com"}]}),
+    revokeRefreshTokens: (uid) => auth.revokeRefreshTokens(uid),
+    updateUser: (uid, data) => auth.updateUser(uid, data),
+    deleteUser: (uid) => auth.deleteUser(uid),
+  };
   await processCourierClosure(db, linkedAuth, storage, f.uid);
   const job = (await f.job()).data();
-  assert.equal(job.status, "provider_review_required");
-  assert.equal(job.reason, "COURIER_APPLE_ADAPTER_REQUIRED");
-  assert.equal(job.completedAt, undefined);
-  assert.equal((await auth.getUser(f.uid)).disabled, false);
+  assert.equal(job.status, "completed");
+  assert.equal(job.appleRevocationStatus, "manual_required");
+  assert.ok(job.completedAt);
+  await assert.rejects(auth.getUser(f.uid), {code: "auth/user-not-found"});
 });
 test("process interruption resumes after lease expiry without duplicate financial effects", async () => {
   const f = await fixture(); await f.submit();

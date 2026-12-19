@@ -1,5 +1,7 @@
 import '../l10n/customer_localizations.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../data/customer_onboarding.dart';
 import '../core/theme.dart';
 
 class LegalDocumentScreen extends StatelessWidget {
@@ -37,10 +39,27 @@ class LegalDocumentScreen extends StatelessWidget {
                                   fontWeight: FontWeight.bold))),
                     const SizedBox(height: 24),
                     SelectableText(text),
-                    if (sourceUrl != null && sourceUrl!.isNotEmpty) ...[
+                    if (validDocumentUrl(sourceUrl)) ...[
                       const Divider(height: 32),
                       const LocalizedText('Fonte oficial'),
-                      SelectableText(sourceUrl!),
+                                          SelectableText(sourceUrl!),
+                    TextButton(
+                      onPressed: () async {
+                        var opened = false;
+                        try {
+                          opened = await launchUrl(Uri.parse(sourceUrl!),
+                              mode: LaunchMode.externalApplication);
+                        } catch (_) {
+                          // The approved text remains accessible in the app.
+                        }
+                        if (!opened && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Não foi possível abrir o documento no navegador.')),
+                          );
+                        }
+                      },
+                      child: const Text('Abrir documento no navegador'),
+                    ),
                     ],
                   ])))));
 }

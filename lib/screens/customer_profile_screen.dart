@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import '../widgets/commerce_components.dart';
 import '../data/binational_identity.dart';
 import 'customer_identification_screen.dart';
@@ -281,7 +282,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     try {
       await _auth?.signIn(provider);
     } catch (e, st) {
-      debugPrint('Account link failed (${provider.name}): $e\n$st');
+      if (kDebugMode) debugPrint('Account link failed (${provider.name}): $e\n$st');
       if (mounted) {
         setState(
           () => _error = e is CustomerAuthFailure
