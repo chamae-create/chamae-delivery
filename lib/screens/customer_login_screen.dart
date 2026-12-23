@@ -312,17 +312,6 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                               style: TextStyle(color: Color(0xFF4B5563)),
                             ),
                           ),
-                        const Padding(
-                          padding: EdgeInsets.only(top: 6),
-                          child: LocalizedText(
-                            'Entrada por telefone em preparação.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: Color(0xFF6B7280),
-                              fontSize: 12.5,
-                            ),
-                          ),
-                        ),
                       ],
                     ),
                     Padding(
