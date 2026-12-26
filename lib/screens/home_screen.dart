@@ -1103,7 +1103,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
   }
 
   Widget _productGrid(List<Product> products) => SliverPadding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         sliver: SliverLayoutBuilder(
           builder: (context, constraints) => SliverGrid(
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -1771,10 +1771,20 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
     );
   }
 
+  double _catalogBottomClearance(BuildContext context) {
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    if (_cart.isEmpty) return 28 + bottomInset;
+    final textScale =
+        MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
+    return 116 + (textScale - 1.0) * 40 + bottomInset;
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppTheme.lightBg,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: AppTheme.lightStatusBarOverlay,
+      child: Scaffold(
+        backgroundColor: AppTheme.lightBg,
       body: SafeArea(
         bottom: false,
         child: Center(
@@ -1841,7 +1851,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                     SliverToBoxAdapter(child: _buildCategories()),
                     ..._catalogSlivers(snapshot),
                     SliverToBoxAdapter(
-                      child: SizedBox(height: _cart.isNotEmpty ? 100 : 28),
+                      child: SizedBox(height: _catalogBottomClearance(context)),
                     ),
                   ],
                 );
@@ -1919,6 +1929,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
               ),
             )
           : null,
+      ),
     );
   }
 }

@@ -1,7 +1,9 @@
 import 'package:chamae_delivery/core/models.dart';
 import 'package:chamae_delivery/core/theme.dart';
 import 'package:chamae_delivery/screens/home_screen.dart';
+import 'package:chamae_delivery/widgets/commerce_components.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Product sample(String id,
@@ -172,4 +174,79 @@ void main() {
       });
     }
   }
+
+  testWidgets(
+      'Home and Categories enforce dark status bar icons and clear floating cart pill',
+      (tester) async {
+    await openHome(
+      tester,
+      [
+        sample('A', category: 'Cervejas', name: 'Cerveja Teste A'),
+        sample('B', category: 'Cervejas', name: 'Cerveja Teste B'),
+        sample('C', category: 'Vinhos', name: 'Vinho Teste C'),
+        sample('D', category: 'Snacks & Doces', name: 'Snack Teste D'),
+      ],
+      width: 375,
+    );
+
+    AnnotatedRegion<SystemUiOverlayStyle> rootRegion() => tester
+        .widgetList<AnnotatedRegion<SystemUiOverlayStyle>>(
+            find.byType(AnnotatedRegion<SystemUiOverlayStyle>))
+        .firstWhere(
+            (r) => r.value.statusBarIconBrightness == Brightness.dark);
+
+    expect(rootRegion().value.statusBarIconBrightness, Brightness.dark);
+    expect(rootRegion().value.statusBarBrightness, Brightness.light);
+
+    await reveal(tester, find.text('Todos os produtos'));
+    await reveal(tester, find.byTooltip('Adicionar Snack Teste D').last);
+    await tester.tap(find.byTooltip('Adicionar Snack Teste D').last);
+    await tester.pumpAndSettle();
+
+    final pillFinder = find.byTooltip('Carrinho').last;
+    expect(pillFinder, findsOneWidget);
+
+    final scrollable = find
+        .descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable))
+        .first;
+    final pos = tester.state<ScrollableState>(scrollable).position;
+    pos.jumpTo(pos.maxScrollExtent);
+    await tester.pumpAndSettle();
+
+    final lastHomeCard = find.byType(CommerceProductCard).last;
+    expect(
+      tester.getBottomRight(lastHomeCard).dy,
+      lessThan(tester.getTopLeft(pillFinder).dy),
+    );
+
+    // Switch to Categories overview tab
+    await tester.tap(find.text('Categorias'));
+    await tester.pumpAndSettle();
+    expect(rootRegion().value.statusBarIconBrightness, Brightness.dark);
+
+    final catPos = tester.state<ScrollableState>(scrollable).position;
+    catPos.jumpTo(catPos.maxScrollExtent);
+    await tester.pumpAndSettle();
+
+    final lastCategoryTile = find.byType(CategoryBannerTile).last;
+    expect(
+      tester.getBottomRight(lastCategoryTile).dy,
+      lessThan(tester.getTopLeft(pillFinder).dy),
+    );
+
+    // Open a specific category list and verify clearance above cart pill
+    await tester.tap(find.byKey(const ValueKey('category-Cervejas')));
+    await tester.pumpAndSettle();
+    final filteredPos = tester.state<ScrollableState>(scrollable).position;
+    filteredPos.jumpTo(filteredPos.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getBottomRight(find.byType(CommerceProductCard).last).dy,
+      lessThan(tester.getTopLeft(pillFinder).dy),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

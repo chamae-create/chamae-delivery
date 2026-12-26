@@ -1,7 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class AppTheme {
+  static final SystemUiOverlayStyle lightStatusBarOverlay =
+      SystemUiOverlayStyle.dark.copyWith(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.dark,
+    statusBarBrightness: Brightness.light,
+  );
   static const Color primaryYellow = Color(0xFFD4AF37);
   static const Color goldBright = Color(0xFFE8C670);
   static const Color goldChampagne = Color(0xFFE5C167);
@@ -185,6 +192,7 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 0,
         elevation: 0,
+        systemOverlayStyle: lightStatusBarOverlay,
         iconTheme: const IconThemeData(color: textDark),
         titleTextStyle: displayFont(
           const TextStyle(
